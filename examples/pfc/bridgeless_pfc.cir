@@ -1,0 +1,20 @@
+* 无桥（双 Boost）PFC 230 Vac → 400 V / 1 kW，65 kHz：电流路径上比整流桥方案少一只二极管
+* Bridgeless (dual-boost) PFC, 230 Vac to 400 V / 1 kW, 65 kHz: one diode fewer in the current path than with a bridge
+*
+* 跑法 / run: ohmseek examples/pfc/bridgeless_pfc.cir --ctl examples/pfc/bridgeless_pfc.c --tend 0.4 --trace 0.385 0.3851 --out bridgeless_pfc.csv --html bridgeless_pfc.html
+
+V  Vac  l n 0 amp=325.27 f=50
+L  L1   l a    200u
+L  L2   n b    200u
+GATE G  ext
+D  D1   a bus  vf=0.9 ron=30m
+M  Q1   a 0    gate=G ron=60m vf=0.8 rd=20m coss=200p
+D  D2   b bus  vf=0.9 ron=30m
+M  Q2   b 0    gate=G ron=60m vf=0.8 rd=20m coss=200p
+C  Cbus bus 0  1000u
+R  RL   bus 0  160
+.probe vac  = v(l,n)
+.probe iac  = i(Vac)
+.probe iL   = i(L1)
+.probe Vbus = v(bus)
+.ic v(bus)=395

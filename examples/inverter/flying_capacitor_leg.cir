@@ -1,0 +1,25 @@
+* 飞跨电容三电平桥臂 ±400 V → 230 Vac / 2.3 kW，每管 20 kHz，载波移相：飞跨电容电压自然平衡在 400 V
+* Flying-capacitor three-level leg, +/-400 V to 230 Vac / 2.3 kW, 20 kHz per switch, phase-shifted PWM: the flying capacitor balances at 400 V by itself
+*
+* 跑法 / run: ohmseek examples/inverter/flying_capacitor_leg.cir --ctl examples/inverter/flying_capacitor_leg.c --tend 0.1 --trace 0.085 0.0852 --out flying_capacitor_leg.csv --html flying_capacitor_leg.html
+
+V  V1   p 0    400
+V  V2   0 m    400
+GATE G1 ext
+GATE G2 ext
+GATE G3 ext
+GATE G4 ext
+M  Q1   p a    gate=G1 ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   a o    gate=G2 ron=40m vf=0.8 rd=20m coss=200p
+M  Q3   o b    gate=G3 ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   b m    gate=G4 ron=40m vf=0.8 rd=20m coss=200p
+C  Cfly a b    20u
+L  L1   o vo   1m
+C  Cf   vo 0   4.7u
+R  RL   vo 0   23
+.probe V1 = v(p)
+.probe Vleg = v(o)
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.probe Vfly = v(a,b)
+.ic v(a)=200 v(b)=-200

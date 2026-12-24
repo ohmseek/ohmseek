@@ -1,0 +1,22 @@
+* 整流桥加预充电阻：上电时电阻限制冲击电流，300 ms 后开关把电阻短接
+* Rectifier with a precharge resistor: the resistor limits the inrush current at power-up and is bypassed after 300 ms
+*
+* 跑法 / run: ohmseek examples/rectifier/precharge.cir --tend 0.4 --out precharge.csv --html precharge.html
+
+V  Vac  l n 0 amp=325.27 f=50 ph=90
+D  D1   l r    vf=0.8 ron=10m
+D  D2   0 l    vf=0.8 ron=10m
+D  D3   n r    vf=0.8 ron=10m
+D  D4   0 n    vf=0.8 ron=10m
+C  Cy   n 0    1n
+R  Rpre r bus  47
+GATE BYP period=1 on=300m off=1
+S  S1   r bus  gate=BYP ron=5m
+C  Cbus bus 0  1000u
+R  RL   bus 0  1k
+.probe vac  = v(l,n)
+.probe Ipre = i(Rpre)
+.probe iac  = i(Vac)
+.probe Vbus = v(bus)
+.ic v(n)=-0.87
+.period 20m

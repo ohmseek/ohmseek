@@ -1,0 +1,24 @@
+* 二极管钳位三电平桥臂（NPC）±400 V → 230 Vac / 2.3 kW，20 kHz：桥臂输出 +400 V、0、-400 V 三个电平，每只管子只承受 400 V
+* Diode-clamped (NPC) three-level leg, +/-400 V to 230 Vac / 2.3 kW, 20 kHz: the leg outputs +400 V, 0 and -400 V and each switch blocks only 400 V
+*
+* 跑法 / run: ohmseek examples/inverter/npc_leg.cir --ctl examples/inverter/three_level_leg.c --tend 0.1 --trace 0.085 0.0852 --out npc_leg.csv --html npc_leg.html
+
+V  V1   p 0    400
+V  V2   0 m    400
+GATE G1 ext
+GATE G2 ext
+GATE G3 ext
+GATE G4 ext
+M  Q1   p a    gate=G1 ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   a o    gate=G2 ron=40m vf=0.8 rd=20m coss=200p
+M  Q3   o b    gate=G3 ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   b m    gate=G4 ron=40m vf=0.8 rd=20m coss=200p
+D  D5   0 a    vf=0.8 ron=10m
+D  D6   b 0    vf=0.8 ron=10m
+L  L1   o vo   1m
+C  Cf   vo 0   4.7u
+R  RL   vo 0   23
+.probe V1 = v(p)
+.probe Vleg = v(o)
+.probe iL = i(L1)
+.probe Vo = v(vo)

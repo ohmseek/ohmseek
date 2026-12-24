@@ -1,0 +1,20 @@
+* 单相并网逆变器 400 V → 230 Vac / 2 kW，20 kHz，比例谐振电流环，功率因数 1
+* Single-phase grid-tied inverter, 400 V to 230 Vac / 2 kW, 20 kHz, proportional-resonant current loop, unity power factor
+*
+* 跑法 / run: ohmseek examples/inverter/grid_tied.cir --ctl examples/inverter/grid_tied.c --tend 0.2 --trace 0.185 0.1852 --out grid_tied.csv --html grid_tied.html
+
+V  Vin  vin 0 400
+GATE AH ext
+GATE AL ext
+GATE BH ext
+GATE BL ext
+M  Q1   vin a  gate=AH ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   a 0    gate=AL ron=40m vf=0.8 rd=20m coss=200p
+M  Q3   vin b  gate=BH ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   b 0    gate=BL ron=40m vf=0.8 rd=20m coss=200p
+L  L1   a g    2m
+V  Vgrid g b   0 amp=325.27 f=50
+.probe Vdc = v(vin)
+.probe Vab = v(a,b)
+.probe Vg = v(g,b)
+.probe iL = i(L1)

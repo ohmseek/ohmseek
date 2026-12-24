@@ -1,0 +1,22 @@
+* 反激闭环 48 V → 12 V，100 kHz，电压环加电流环：软起动，12 ms 时负载从 2 A 跳到 4 A
+* Closed-loop flyback, 48 V to 12 V, 100 kHz, voltage and current loops: soft start, load step from 2 A to 4 A at 12 ms
+*
+* 跑法 / run: ohmseek examples/dcdc/flyback_closed.cir --ctl examples/dcdc/flyback_closed.c --tend 20m --out flyback_closed.csv --html flyback_closed.html
+
+V  Vin  vin 0 48
+GATE G  ext
+L  Lm   vin sw 200u
+K  T    4:1    vin sw  0 s
+M  Q1   sw 0   gate=G ron=50m vf=0.8 rd=10m
+D  D1   s vo   vf=0.5 ron=10m
+C  Co   vo 0   470u
+R  RL   vo 0   6
+GATE STEP period=100m on=12m off=100m
+S  S1   vo ls  gate=STEP ron=1m
+R  RL2  ls 0   6
+.probe Vin = v(vin)
+.probe iLm = i(Lm)
+.probe iD = i(D1)
+.probe Vo = v(vo)
+.probe Io = i(RL) + i(RL2)
+.period 10u

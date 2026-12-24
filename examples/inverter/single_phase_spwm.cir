@@ -1,0 +1,21 @@
+* 单相全桥逆变 400 V → 230 Vac / 2.3 kW，20 kHz，单极性正弦脉宽调制，LC 滤波
+* Single-phase full-bridge inverter, 400 V to 230 Vac / 2.3 kW, 20 kHz, unipolar sinusoidal PWM, LC filter
+*
+* 跑法 / run: ohmseek examples/inverter/single_phase_spwm.cir --ctl examples/inverter/single_phase_spwm.c --tend 0.1 --trace 0.085 0.0852 --out single_phase_spwm.csv --html single_phase_spwm.html
+
+V  Vin  vin 0 400
+GATE AH ext
+GATE AL ext
+GATE BH ext
+GATE BL ext
+M  Q1   vin a  gate=AH ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   a 0    gate=AL ron=40m vf=0.8 rd=20m coss=200p
+M  Q3   vin b  gate=BH ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   b 0    gate=BL ron=40m vf=0.8 rd=20m coss=200p
+L  L1   a vo   1m
+C  Cf   vo b   4.7u
+R  RL   vo b   23
+.probe Vdc = v(vin)
+.probe Vab = v(a,b)
+.probe iL = i(L1)
+.probe Vo = v(vo,b)

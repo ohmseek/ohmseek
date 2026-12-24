@@ -1,0 +1,32 @@
+* 静止无功发生器（STATCOM）400 Vac / 10 kvar，20 kHz：100 ms 时无功从容性、感性互换
+* Static synchronous compensator (STATCOM), 400 Vac / 10 kvar, 20 kHz: the reactive power reverses at 100 ms
+*
+* 跑法 / run: ohmseek examples/inverter/statcom.cir --ctl examples/inverter/statcom.c --tend 0.2 --trace 0.185 0.1852 --out statcom.csv --html statcom.html
+
+V  Va   a0 0 0 amp=326.6 f=50 ph=0
+L  La   a0 a   2m
+V  Vb   b0 0 0 amp=326.6 f=50 ph=-120
+L  Lb   b0 b   2m
+V  Vc   c0 0 0 amp=326.6 f=50 ph=120
+L  Lc   c0 c   2m
+GATE AH ext
+GATE AL ext
+GATE BH ext
+GATE BL ext
+GATE CH ext
+GATE CL ext
+M  QA1  bus a  gate=AH ron=20m vf=0.8 rd=10m coss=300p
+M  QA2  a m    gate=AL ron=20m vf=0.8 rd=10m coss=300p
+M  QB1  bus b  gate=BH ron=20m vf=0.8 rd=10m coss=300p
+M  QB2  b m    gate=BL ron=20m vf=0.8 rd=10m coss=300p
+M  QC1  bus c  gate=CH ron=20m vf=0.8 rd=10m coss=300p
+M  QC2  c m    gate=CL ron=20m vf=0.8 rd=10m coss=300p
+C  Cbus bus m  1000u
+R  Rg   m 0    1meg
+.probe ea = v(a0)
+.probe eb = v(b0)
+.probe ia = i(La)
+.probe ib = i(Lb)
+.probe ic = i(Lc)
+.probe Vdc = v(bus,m)
+.ic v(bus)=375 v(m)=-375

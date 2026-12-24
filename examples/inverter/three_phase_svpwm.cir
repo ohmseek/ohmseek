@@ -1,0 +1,29 @@
+* 三相两电平逆变器 650 V，10 kHz，空间矢量调制，带阻感负载（每相 10 Ω + 5 mH）
+* Three-phase two-level inverter, 650 V, 10 kHz, space-vector modulation, resistive-inductive load (10 ohm + 5 mH per phase)
+*
+* 跑法 / run: ohmseek examples/inverter/three_phase_svpwm.cir --ctl examples/inverter/three_phase_svpwm.c --tend 0.1 --trace 0.085 0.0852 --out three_phase_svpwm.csv --html three_phase_svpwm.html
+
+V  Vin  vin 0 650
+GATE AH ext
+GATE AL ext
+GATE BH ext
+GATE BL ext
+GATE CH ext
+GATE CL ext
+M  QA1  vin a  gate=AH ron=20m vf=0.8 rd=10m coss=300p
+M  QA2  a 0    gate=AL ron=20m vf=0.8 rd=10m coss=300p
+M  QB1  vin b  gate=BH ron=20m vf=0.8 rd=10m coss=300p
+M  QB2  b 0    gate=BL ron=20m vf=0.8 rd=10m coss=300p
+M  QC1  vin c  gate=CH ron=20m vf=0.8 rd=10m coss=300p
+M  QC2  c 0    gate=CL ron=20m vf=0.8 rd=10m coss=300p
+L  LA   a a1  5m
+R  RA   a1 nn 10
+L  LB   b b1  5m
+R  RB   b1 nn 10
+L  LC   c c1  5m
+R  RC   c1 nn 10
+.probe Vdc = v(vin)
+.probe Vab = v(a,b)
+.probe ia = i(LA)
+.probe ib = i(LB)
+.probe ic = i(LC)

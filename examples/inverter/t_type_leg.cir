@@ -1,0 +1,22 @@
+* T 型三电平桥臂 ±400 V → 230 Vac / 2.3 kW，20 kHz：中间两只管子背靠背接到中点，输出零电平时电流只经过这两只
+* T-type three-level leg, +/-400 V to 230 Vac / 2.3 kW, 20 kHz: two back-to-back switches connect the output to the midpoint for the zero level
+*
+* 跑法 / run: ohmseek examples/inverter/t_type_leg.cir --ctl examples/inverter/three_level_leg.c --tend 0.1 --trace 0.085 0.0852 --out t_type_leg.csv --html t_type_leg.html
+
+V  V1   p 0    400
+V  V2   0 m    400
+GATE G1 ext
+GATE G2 ext
+GATE G3 ext
+GATE G4 ext
+M  Q1   p o    gate=G1 ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   0 x    gate=G2 ron=40m vf=0.8 rd=20m coss=200p
+M  Q3   o x    gate=G3 ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   o m    gate=G4 ron=40m vf=0.8 rd=20m coss=200p
+L  L1   o vo   1m
+C  Cf   vo 0   4.7u
+R  RL   vo 0   23
+.probe V1 = v(p)
+.probe Vleg = v(o)
+.probe iL = i(L1)
+.probe Vo = v(vo)

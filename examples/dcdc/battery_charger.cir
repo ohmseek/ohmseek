@@ -1,0 +1,20 @@
+* 锂电池充电 75 V → 54.6 V / 10 A，100 kHz，先恒流后恒压；电池用大电容加内阻代替，充电时间缩短到几十毫秒
+* Lithium battery charger, 75 V to 54.6 V / 10 A, 100 kHz, constant current then constant voltage; a large capacitor plus a resistance stands in for the battery, so charging takes tens of milliseconds
+*
+* 跑法 / run: ohmseek examples/dcdc/battery_charger.cir --ctl examples/dcdc/battery_charger.c --tend 0.1 --out battery_charger.csv --html battery_charger.html
+
+V  Vin  vin 0 75
+GATE HS ext
+GATE LS ext
+M  Q1   vin sw gate=HS ron=8m vf=0.8 rd=5m coss=300p
+M  Q2   sw 0   gate=LS ron=8m vf=0.8 rd=5m coss=300p
+L  L1   sw vo  47u
+C  Co   vo 0   220u
+R  Rb   vo b   50m
+C  Cb   b 0    100m
+.probe Vin = v(vin)
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.probe Ibat = i(Rb)
+.probe Vb = v(b)
+.ic v(vo)=50 v(b)=50

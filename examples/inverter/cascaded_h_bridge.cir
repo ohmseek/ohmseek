@@ -1,0 +1,30 @@
+* 级联 H 桥五电平逆变器：两个 200 V 单元 → 230 Vac / 2.3 kW，每管 5 kHz，等效 20 kHz
+* Cascaded H-bridge five-level inverter: two 200 V cells to 230 Vac / 2.3 kW, 5 kHz per switch, 20 kHz effective
+*
+* 跑法 / run: ohmseek examples/inverter/cascaded_h_bridge.cir --ctl examples/inverter/cascaded_h_bridge.c --tend 0.1 --trace 0.085 0.0852 --out cascaded_h_bridge.csv --html cascaded_h_bridge.html
+
+V  V1   p1 m1  200
+V  V2   p2 m2  200
+GATE G1 ext
+GATE G2 ext
+GATE G3 ext
+GATE G4 ext
+GATE G5 ext
+GATE G6 ext
+GATE G7 ext
+GATE G8 ext
+M  Q1   p1 o  gate=G1 ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   o m1  gate=G2 ron=40m vf=0.8 rd=20m coss=200p
+M  Q3   p1 j  gate=G3 ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   j m1  gate=G4 ron=40m vf=0.8 rd=20m coss=200p
+M  Q5   p2 j  gate=G5 ron=40m vf=0.8 rd=20m coss=200p
+M  Q6   j m2  gate=G6 ron=40m vf=0.8 rd=20m coss=200p
+M  Q7   p2 0  gate=G7 ron=40m vf=0.8 rd=20m coss=200p
+M  Q8   0 m2  gate=G8 ron=40m vf=0.8 rd=20m coss=200p
+L  L1   o vo   1m
+C  Cf   vo 0   4.7u
+R  RL   vo 0   23
+.probe Vsum = v(p1,m1) + v(p2,m2)
+.probe Vleg = v(o)
+.probe iL = i(L1)
+.probe Vo = v(vo)

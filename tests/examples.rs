@@ -6,56 +6,133 @@
 use std::path::Path;
 use std::process::Command;
 
-/// （例子，参数，信号，avg / max / pp，手算值，允许相对误差）
-const CASES: &[(&str, &str, &str, &str, f64, f64)] = &[
-    ("dcdc/boost", "--pss --record 3", "Vo", "avg", 23.44, 0.01), // Vin/(1-D) - Vf
-    ("dcdc/boost", "--pss --record 3", "iL", "pp", 1.3636363636363638, 0.02), // Vin*D*T/L
-    ("dcdc/buck_boost", "--pss --record 3", "Vo", "avg", -11.46, 0.01), // -(Vin*D/(1-D) - Vf)
-    ("dcdc/cuk", "--pss --record 3", "Vo", "avg", -17.42, 0.01), // -(Vin*D/(1-D) - Vf)
-    ("dcdc/cuk", "--pss --record 3", "VC1", "avg", 29.42, 0.01), // Vin - Vo
-    ("dcdc/sepic", "--pss --record 3", "Vo", "avg", 11.46, 0.01), // Vin*D/(1-D) - Vf
-    ("dcdc/sepic", "--pss --record 3", "VC1", "avg", 12.0, 0.01), // Vin
-    ("dcdc/flyback", "--pss --record 3", "Vo", "avg", 11.41, 0.01), // Vin/n*D/(1-D) - Vf
-    ("dcdc/flyback", "--pss --record 3", "Vds", "max", 95.84, 0.015), // Vin + n*(Vo+Vf)
-    ("dcdc/forward", "--pss --record 3", "Vo", "avg", 12.257222222222225, 0.01), // D*Vin*Ns/Np - Vf
-    ("dcdc/forward", "--pss --record 3", "Vds", "max", 96.5, 0.01), // 2*Vin + Vf
-    ("dcdc/watkins_johnson", "--pss --record 3", "Vo", "avg", 11.705, 0.01), // Vin - (Vin+Vf)*(1-D)/D
-    ("dcdc/multiphase_buck", "--pss --record 3", "Vo", "avg", 1.7605, 0.01), // D*Vin - drops
-    ("dcdc/multiphase_buck", "--pss --record 3", "iSum", "pp", 6.545454545454546, 0.03), // Vo*(1-4*D)*T/L
-    ("dcdc/three_level_buck", "--pss --record 3", "Vo", "avg", 159.6, 0.005), // D*Vin
-    ("dcdc/three_level_buck", "--pss --record 3", "Vcf", "avg", 200.0, 0.01), // Vin/2
-    ("dcdc/series_capacitor_buck", "--pss --record 3", "Vo", "avg", 4.75, 0.015), // D*Vin/2 - drops
-    ("dcdc/series_capacitor_buck", "--pss --record 3", "Vcs", "avg", 24.0, 0.01), // Vin/2
-    ("dcdc/slr_half_bridge", "--pss --record 3", "Io", "avg", 7.68, 0.03), // n*8*Cr*(Vg/2)*fs
-    ("dcdc/slr_full_bridge", "--pss --record 3", "Io", "avg", 12.8, 0.03), // n*8*Cr*Vg*fs
-    ("dcdc/dual_active_bridge", "--pss --record 3", "Io", "avg", 20.833333333333332, 0.02), // n*Vin*phi*(1-phi)/(2*fs*Lk)
-    ("dcdc/phase_shifted_full_bridge", "--pss --record 3", "Vo", "avg", 47.25111111111111, 0.015), // (D - duty loss)*Vin/n - Vf
-    ("rectifier/single_phase_bridge", "--tend 1 --from 0.96", "Vo", "avg", 205.2733133580032, 0.005), // 2*sqrt(2)/pi*Vrms - 2*Vf
-    ("rectifier/three_phase_bridge", "--tend 0.2 --from 0.16", "Idc", "avg", 26.70263022976063, 0.005), // (3*sqrt(2)/pi*VLL - 2*Vf)/(R + 3*w*Ls/pi)
-    ("inverter/h_bridge_square_wave", "--pss --record 2", "iL", "max", 9.118639335898042, 0.005), // V/R*tanh(T/(4*tau))
+/// （例子，参数，信号，avg / max / pp / rms / pf，手算值，允许相对误差，从哪一刻起 s）；pf 的信号写成 电压:电流，|x| 取绝对值
+const CASES: &[(&str, &str, &str, &str, f64, f64, f64)] = &[
+    ("dcdc/boost", "--pss --record 3", "Vo", "avg", 23.44, 0.01, 0.0), // Vin/(1-D) - Vf
+    ("dcdc/boost", "--pss --record 3", "iL", "pp", 1.3636363636363638, 0.02, 0.0), // Vin*D*T/L
+    ("dcdc/buck_boost", "--pss --record 3", "Vo", "avg", -11.46, 0.01, 0.0), // -(Vin*D/(1-D) - Vf)
+    ("dcdc/cuk", "--pss --record 3", "Vo", "avg", -17.42, 0.01, 0.0), // -(Vin*D/(1-D) - Vf)
+    ("dcdc/cuk", "--pss --record 3", "VC1", "avg", 29.42, 0.01, 0.0), // Vin - Vo
+    ("dcdc/sepic", "--pss --record 3", "Vo", "avg", 11.46, 0.01, 0.0), // Vin*D/(1-D) - Vf
+    ("dcdc/sepic", "--pss --record 3", "VC1", "avg", 12.0, 0.01, 0.0), // Vin
+    ("dcdc/flyback", "--pss --record 3", "Vo", "avg", 11.41, 0.01, 0.0), // Vin/n*D/(1-D) - Vf
+    ("dcdc/flyback", "--pss --record 3", "Vds", "max", 95.84, 0.015, 0.0), // Vin + n*(Vo+Vf)
+    ("dcdc/forward", "--pss --record 3", "Vo", "avg", 12.257222222222225, 0.01, 0.0), // D*Vin*Ns/Np - Vf
+    ("dcdc/forward", "--pss --record 3", "Vds", "max", 96.5, 0.01, 0.0), // 2*Vin + Vf
+    ("dcdc/watkins_johnson", "--pss --record 3", "Vo", "avg", 11.705, 0.01, 0.0), // Vin - (Vin+Vf)*(1-D)/D
+    ("dcdc/multiphase_buck", "--pss --record 3", "Vo", "avg", 1.7605, 0.01, 0.0), // D*Vin - drops
+    ("dcdc/multiphase_buck", "--pss --record 3", "iSum", "pp", 6.545454545454546, 0.03, 0.0), // Vo*(1-4*D)*T/L
+    ("dcdc/three_level_buck", "--pss --record 3", "Vo", "avg", 159.6, 0.005, 0.0), // D*Vin
+    ("dcdc/three_level_buck", "--pss --record 3", "Vcf", "avg", 200.0, 0.01, 0.0), // Vin/2
+    ("dcdc/series_capacitor_buck", "--pss --record 3", "Vo", "avg", 4.75, 0.015, 0.0), // D*Vin/2 - drops
+    ("dcdc/series_capacitor_buck", "--pss --record 3", "Vcs", "avg", 24.0, 0.01, 0.0), // Vin/2
+    ("dcdc/slr_half_bridge", "--pss --record 3", "Io", "avg", 7.68, 0.03, 0.0), // n*8*Cr*(Vg/2)*fs
+    ("dcdc/slr_full_bridge", "--pss --record 3", "Io", "avg", 12.8, 0.03, 0.0), // n*8*Cr*Vg*fs
+    ("dcdc/dual_active_bridge", "--pss --record 3", "Io", "avg", 20.833333333333332, 0.02, 0.0), // n*Vin*phi*(1-phi)/(2*fs*Lk)
+    ("dcdc/phase_shifted_full_bridge", "--pss --record 3", "Vo", "avg", 47.25111111111111, 0.015, 0.0), // (D - duty loss)*Vin/n - Vf
+    ("rectifier/single_phase_bridge", "--tend 1 --from 0.96", "Vo", "avg", 205.2733133580032, 0.005, 0.0), // 2*sqrt(2)/pi*Vrms - 2*Vf
+    ("rectifier/three_phase_bridge", "--tend 0.2 --from 0.16", "Idc", "avg", 26.70263022976063, 0.005, 0.0), // (3*sqrt(2)/pi*VLL - 2*Vf)/(R + 3*w*Ls/pi)
+    ("inverter/h_bridge_square_wave", "--pss --record 2", "iL", "max", 9.118639335898042, 0.005, 0.0), // V/R*tanh(T/(4*tau))
+    ("dcdc/buck_voltage_mode", "--ctl examples/dcdc/buck_voltage_mode.c --tend 6m", "Vo", "avg", 5.0, 0.003, 0.005), // Vref
+    ("dcdc/buck_voltage_mode", "--ctl examples/dcdc/buck_voltage_mode.c --tend 6m", "Vo", "max", 5.0, 0.02, 0.0), // Vref
+    ("dcdc/flyback_closed", "--ctl examples/dcdc/flyback_closed.c --tend 20m", "Vo", "avg", 12.0, 0.005, 0.016), // Vref
+    ("dcdc/flyback_closed", "--ctl examples/dcdc/flyback_closed.c --tend 20m", "Vo", "max", 12.0, 0.03, 0.0), // Vref
+    ("pfc/boost_pfc", "--ctl examples/pfc/boost_pfc.c --tend 0.4 --trace 0.385 0.3851", "Vbus", "avg", 400.0, 0.004, 0.3), // Vref
+    ("pfc/boost_pfc", "--ctl examples/pfc/boost_pfc.c --tend 0.4 --trace 0.385 0.3851", "|vac|:|iL|", "pf", 1.0, 0.005, 0.3), // 1
+    ("pfc/boost_pfc", "--ctl examples/pfc/boost_pfc.c --tend 0.4 --trace 0.385 0.3851", "iL", "rms", 4.3478260869565215, 0.03, 0.3), // Po/Vac
+    ("pfc/bridgeless_pfc", "--ctl examples/pfc/bridgeless_pfc.c --tend 0.4 --trace 0.385 0.3851", "Vbus", "avg", 400.0, 0.004, 0.3), // Vref
+    ("pfc/bridgeless_pfc", "--ctl examples/pfc/bridgeless_pfc.c --tend 0.4 --trace 0.385 0.3851", "|vac|:|iL|", "pf", 1.0, 0.005, 0.3), // 1
+    ("pfc/bridgeless_pfc", "--ctl examples/pfc/bridgeless_pfc.c --tend 0.4 --trace 0.385 0.3851", "iL", "rms", 4.3478260869565215, 0.03, 0.3), // Po/Vac
+    ("inverter/single_phase_spwm", "--ctl examples/inverter/single_phase_spwm.c --tend 0.1 --trace 0.085 0.0852", "Vo", "rms", 226.31899558851083, 0.01, 0.06), // Vpk/sqrt(2) - dead time - Ron
+    ("inverter/grid_tied", "--ctl examples/inverter/grid_tied.c --tend 0.2 --trace 0.185 0.1852", "iL", "rms", 8.695652173913043, 0.01, 0.16), // P/Vg
+    ("inverter/grid_tied", "--ctl examples/inverter/grid_tied.c --tend 0.2 --trace 0.185 0.1852", "Vg:iL", "pf", 1.0, 0.003, 0.16), // 1
+    ("inverter/three_phase_svpwm", "--ctl examples/inverter/three_phase_svpwm.c --tend 0.1 --trace 0.085 0.0852", "ia", "rms", 22.561794217496605, 0.006, 0.06), // Vph/|R + jwL|
+    ("inverter/npc_leg", "--ctl examples/inverter/three_level_leg.c --tend 0.1 --trace 0.085 0.0852", "Vo", "rms", 229.2, 0.01, 0.06), // Vpk/sqrt(2) - Ron
+    ("inverter/t_type_leg", "--ctl examples/inverter/three_level_leg.c --tend 0.1 --trace 0.085 0.0852", "Vo", "rms", 229.2, 0.01, 0.06), // Vpk/sqrt(2) - Ron
+    ("inverter/flying_capacitor_leg", "--ctl examples/inverter/flying_capacitor_leg.c --tend 0.1 --trace 0.085 0.0852", "Vo", "rms", 226.31899558851083, 0.01, 0.06), // Vpk/sqrt(2) - dead time - Ron
+    ("inverter/flying_capacitor_leg", "--ctl examples/inverter/flying_capacitor_leg.c --tend 0.1 --trace 0.085 0.0852", "Vfly", "avg", 400.0, 0.02, 0.06), // Vbus/2
+    ("inverter/cascaded_h_bridge", "--ctl examples/inverter/cascaded_h_bridge.c --tend 0.1 --trace 0.085 0.0852", "Vo", "rms", 226.95949779425544, 0.015, 0.06), // Vpk/sqrt(2) - dead time - Ron
+    ("rectifier/three_phase_active", "--ctl examples/rectifier/three_phase_active.c --tend 0.2 --trace 0.185 0.1852", "Vdc", "avg", 700.0, 0.003, 0.16), // Vref
+    ("rectifier/three_phase_active", "--ctl examples/rectifier/three_phase_active.c --tend 0.2 --trace 0.185 0.1852", "ia", "rms", 14.433763459484426, 0.02, 0.16), // P/(3*Vph)
+    ("rectifier/three_phase_active", "--ctl examples/rectifier/three_phase_active.c --tend 0.2 --trace 0.185 0.1852", "ea:ia", "pf", 1.0, 0.003, 0.16), // 1
+    ("pfc/three_level_boost_pfc", "--ctl examples/pfc/three_level_boost_pfc.c --tend 0.4 --trace 0.385 0.3851", "Vbus", "avg", 400.0, 0.004, 0.3), // Vref
+    ("pfc/three_level_boost_pfc", "--ctl examples/pfc/three_level_boost_pfc.c --tend 0.4 --trace 0.385 0.3851", "Vc1", "avg", 200.0, 0.01, 0.3), // Vref/2
+    ("pfc/three_level_boost_pfc", "--ctl examples/pfc/three_level_boost_pfc.c --tend 0.4 --trace 0.385 0.3851", "|vac|:|iL|", "pf", 1.0, 0.005, 0.3), // 1
+    ("pfc/three_level_boost_pfc", "--ctl examples/pfc/three_level_boost_pfc.c --tend 0.4 --trace 0.385 0.3851", "iL", "rms", 4.3478260869565215, 0.03, 0.3), // Po/Vac
+    ("rectifier/vienna", "--ctl examples/rectifier/vienna.c --tend 0.2 --trace 0.185 0.1851", "Vdc", "avg", 800.0, 0.003, 0.16), // Vref
+    ("rectifier/vienna", "--ctl examples/rectifier/vienna.c --tend 0.2 --trace 0.185 0.1851", "Vc1", "avg", 400.0, 0.01, 0.16), // Vref/2
+    ("rectifier/vienna", "--ctl examples/rectifier/vienna.c --tend 0.2 --trace 0.185 0.1851", "ia", "rms", 14.433763459484426, 0.02, 0.16), // P/(3*Vph)
+    ("rectifier/vienna", "--ctl examples/rectifier/vienna.c --tend 0.2 --trace 0.185 0.1851", "ea:ia", "pf", 1.0, 0.004, 0.16), // 1
+    ("inverter/statcom", "--ctl examples/inverter/statcom.c --tend 0.2 --trace 0.185 0.1852", "Vdc", "avg", 750.0, 0.005, 0.16), // Vref
+    ("inverter/statcom", "--ctl examples/inverter/statcom.c --tend 0.2 --trace 0.185 0.1852", "ia", "rms", 14.433763459484426, 0.02, 0.16), // Q/(3*Vph)
+    ("inverter/statcom", "--ctl examples/inverter/statcom.c --tend 0.2 --trace 0.185 0.1852", "iq", "avg", -20.412329046744233, 0.01, 0.16), // -Q/(1.5*Vpk)
+    ("inverter/active_filter", "--ctl examples/inverter/active_filter.c --tend 0.4 --trace 0.385 0.3851", "Vdc", "avg", 450.0, 0.01, 0.3), // Vref
+    ("inverter/active_filter", "--ctl examples/inverter/active_filter.c --tend 0.4 --trace 0.385 0.3851", "Vg:iload", "pf", 0.9003163161571062, 0.01, 0.3), // 2*sqrt(2)/pi
+    ("inverter/active_filter", "--ctl examples/inverter/active_filter.c --tend 0.4 --trace 0.385 0.3851", "Vg:ig", "pf", 1.0, 0.02, 0.3), // 1
+    ("dcdc/battery_charger", "--ctl examples/dcdc/battery_charger.c --tend 0.1", "Vo", "avg", 54.6, 0.001, 0.09), // Vset
+    ("dcdc/battery_charger", "--ctl examples/dcdc/battery_charger.c --tend 0.1", "Ibat", "max", 10.0, 0.05, 0.002), // Iset
+    ("dcdc/led_driver", "--ctl examples/dcdc/led_driver.c --tend 6m", "iL", "avg", 0.35, 0.01, 0.005), // Iref
+    ("dcdc/led_driver", "--ctl examples/dcdc/led_driver.c --tend 6m", "Vo", "avg", 32.7, 0.003, 0.005), // Vled + Iref*Rled
+    ("rectifier/precharge", "--tend 0.4", "Ipre", "max", 6.8836665248830275, 0.005, 0.0), // (Vpk - 2*Vf)/R
 ];
 
 /// CSV 里两列：（t_s，name）
 fn column(p: &Path, name: &str) -> Vec<(f64, f64)> {
     let s = std::fs::read_to_string(p).unwrap();
     let mut l = s.lines();
+    let abs = name.starts_with('|');
+    let name = name.trim_matches('|');
     let k = l.next().unwrap().split(',').position(|h| h == name).unwrap_or_else(|| panic!("{name}"));
     l.map(|r| {
         let v: Vec<&str> = r.split(',').collect();
-        (v[0].parse().unwrap(), v[k].parse().unwrap())
+        let y: f64 = v[k].parse().unwrap();
+        (v[0].parse().unwrap(), if abs { y.abs() } else { y })
     })
     .collect()
 }
 
-fn measure(v: &[(f64, f64)], how: &str) -> f64 {
-    let max = v.iter().fold(f64::MIN, |m, x| m.max(x.1));
-    let min = v.iter().fold(f64::MAX, |m, x| m.min(x.1));
+/// 按时间加权的平均
+fn mean(v: &[(f64, f64)]) -> f64 {
+    v.windows(2).map(|w| 0.5 * (w[0].1 + w[1].1) * (w[1].0 - w[0].0)).sum::<f64>() / (v[v.len() - 1].0 - v[0].0)
+}
+
+fn measure(csv: &Path, sig: &str, how: &str, from: f64) -> f64 {
+    let v: Vec<Vec<(f64, f64)>> = sig.split(':').map(|s| column(csv, s).into_iter().filter(|x| x.0 >= from - 1e-12).collect()).collect();
+    let product = |a: &[(f64, f64)], b: &[(f64, f64)]| mean(&a.iter().zip(b).map(|(x, y)| (x.0, x.1 * y.1)).collect::<Vec<_>>());
+    let max = v[0].iter().fold(f64::MIN, |m, x| m.max(x.1));
+    let min = v[0].iter().fold(f64::MAX, |m, x| m.min(x.1));
     match how {
         "max" => max,
         "pp" => max - min,
-        "avg" => v.windows(2).map(|w| 0.5 * (w[0].1 + w[1].1) * (w[1].0 - w[0].0)).sum::<f64>() / (v[v.len() - 1].0 - v[0].0),
+        "avg" => mean(&v[0]),
+        "rms" => product(&v[0], &v[0]).sqrt(),
+        "pf" => product(&v[0], &v[1]) / (product(&v[0], &v[0]) * product(&v[1], &v[1])).sqrt(),
         _ => panic!("{how}"),
     }
+}
+
+/// 跑一个例子，返回和手算对不上的项
+fn check(root: &Path, d: &Path, ex: &str) -> Vec<String> {
+    let base = ex.rsplit('/').next().unwrap();
+    let csv = d.join(format!("{base}.csv"));
+    let args = CASES.iter().find(|c| c.0 == ex).unwrap().1;
+    let cir = root.join(format!("examples/{ex}.cir"));
+    let cmd = format!("ohmseek examples/{ex}.cir {args} --out {base}.csv --html {base}.html");
+    assert!(std::fs::read_to_string(&cir).unwrap().contains(&cmd), "{ex}: 网表开头的命令 / command in the netlist header");
+    // 布局和网表对得上：每条提示都会进电路图 JSON 的 warn
+    let c = ohmseek::circuit::Circuit::parse(&std::fs::read_to_string(&cir).unwrap()).unwrap();
+    let j = ohmseek::layout::drawing(&c, Some(&std::fs::read_to_string(cir.with_extension("layout")).unwrap())).unwrap();
+    assert!(j.contains("\"warn\":[]"), "{ex}: {}", &j[j.find("\"warn\"").unwrap_or(0)..]);
+    let o = Command::new(env!("CARGO_BIN_EXE_ohmseek")).current_dir(root).args([format!("examples/{ex}.cir")]).args(args.split_whitespace())
+        .args(["--out", csv.to_str().unwrap()]).output().unwrap();
+    assert!(o.status.success(), "{ex}: {}", String::from_utf8_lossy(&o.stderr));
+    let bad = CASES.iter().filter(|c| c.0 == ex).filter_map(|&(_, _, sig, how, want, tol, from)| {
+        let got = measure(&csv, sig, how, from);
+        ((got / want - 1.0).abs() > tol).then(|| format!("{ex} {sig} {how}: {got}, 手算 / by hand {want}"))
+    });
+    let bad = bad.collect();
+    let _ = std::fs::remove_file(&csv);
+    bad
 }
 
 #[test]
@@ -63,29 +140,22 @@ fn examples_match_hand_formulas() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let d = std::env::temp_dir().join(format!("ohmseek_examples_{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    let mut bad = vec![];
-    let mut last = "";
-    for &(ex, args, sig, how, want, tol) in CASES {
-        let base = ex.rsplit('/').next().unwrap();
-        let csv = d.join(format!("{base}.csv"));
-        if ex != last {
-            last = ex;
-            let cir = root.join(format!("examples/{ex}.cir"));
-            let cmd = format!("ohmseek examples/{ex}.cir {args} --out {base}.csv --html {base}.html");
-            assert!(std::fs::read_to_string(&cir).unwrap().contains(&cmd), "{ex}: 网表开头的命令 / command in the netlist header");
-            // 布局和网表对得上：每条提示都会进电路图 JSON 的 warn
-            let c = ohmseek::circuit::Circuit::parse(&std::fs::read_to_string(&cir).unwrap()).unwrap();
-            let j = ohmseek::layout::drawing(&c, Some(&std::fs::read_to_string(cir.with_extension("layout")).unwrap())).unwrap();
-            assert!(j.contains("\"warn\":[]"), "{ex}: {}", &j[j.find("\"warn\"").unwrap_or(0)..]);
-            let o = Command::new(env!("CARGO_BIN_EXE_ohmseek")).current_dir(root).args([format!("examples/{ex}.cir")]).args(args.split_whitespace())
-                .args(["--out", csv.to_str().unwrap()]).output().unwrap();
-            assert!(o.status.success(), "{ex}: {}", String::from_utf8_lossy(&o.stderr));
+    let mut names: Vec<&str> = CASES.iter().map(|c| c.0).collect();
+    names.dedup();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let bad = std::sync::Mutex::new(vec![]);
+    let n = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|s| {
+        for _ in 0..n {
+            s.spawn(|| {
+                while let Some(ex) = names.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let b = check(root, &d, ex);
+                    bad.lock().unwrap().extend(b);
+                }
+            });
         }
-        let got = measure(&column(&csv, sig), how);
-        if (got / want - 1.0).abs() > tol {
-            bad.push(format!("{ex} {sig} {how}: {got}, 手算 / by hand {want}"));
-        }
-    }
+    });
     let _ = std::fs::remove_dir_all(&d);
+    let bad = bad.into_inner().unwrap();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }

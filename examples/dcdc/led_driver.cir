@@ -1,0 +1,16 @@
+* LED 恒流驱动 48 V → 约 34 V 灯串，100 kHz，3 ms 时从 1 A 调光到 0.35 A
+* Constant-current LED driver, 48 V to a string of about 34 V, 100 kHz, dimmed from 1 A to 0.35 A at 3 ms
+*
+* 跑法 / run: ohmseek examples/dcdc/led_driver.cir --ctl examples/dcdc/led_driver.c --tend 6m --out led_driver.csv --html led_driver.html
+
+V  Vin  vin 0 48
+GATE G  ext
+M  Q1   vin sw gate=G ron=50m vf=0.8 rd=20m coss=100p
+D  D1   0 sw   vf=0.5 ron=30m
+L  L1   sw vo  220u
+C  Co   vo 0   22u
+D  LED  vo 0   vf=32 ron=2
+.probe Vin = v(vin)
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.probe Iled = i(LED)

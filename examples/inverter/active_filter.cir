@@ -1,0 +1,29 @@
+* 单相并联有源滤波 230 Vac，40 kHz：2 kW 整流桥负载的方波电流，补偿后电网侧接近正弦
+* Single-phase shunt active filter, 230 Vac, 40 kHz: a 2 kW rectifier load draws a square wave, the grid current is close to a sine
+*
+* 跑法 / run: ohmseek examples/inverter/active_filter.cir --ctl examples/inverter/active_filter.c --tend 0.4 --trace 0.385 0.3851 --out active_filter.csv --html active_filter.html
+
+V  Vg   g 0 0 amp=325.27 f=50
+L  L1   a g    1m
+GATE AH ext
+GATE AL ext
+GATE BH ext
+GATE BL ext
+M  Q1   p a    gate=AH ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   a m    gate=AL ron=40m vf=0.8 rd=20m coss=200p
+M  Q3   p 0    gate=BH ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   0 m    gate=BL ron=40m vf=0.8 rd=20m coss=200p
+C  Cdc  p m    2000u
+D  D1   g rp   vf=0.8 ron=10m
+D  D2   rm g   vf=0.8 ron=10m
+D  D3   0 rp   vf=0.8 ron=10m
+D  D4   rm 0   vf=0.8 ron=10m
+L  Ldc  rp y   200m
+R  RL   y rm   21
+R  Rg   rm 0   1meg
+.probe Vg = v(g)
+.probe iload = i(D1) - i(D2)
+.probe iF = i(L1)
+.probe ig = i(D1) - i(D2) - i(L1)
+.probe Vdc = v(p,m)
+.ic v(p)=225 v(m)=-225

@@ -1,0 +1,21 @@
+* 同步 Buck 24 V → 5 V，500 kHz，数字 PID 电压环：软起动，4 ms 时负载从 5 A 跳到 10 A
+* Synchronous buck, 24 V to 5 V, 500 kHz, digital PID voltage loop: soft start, load step from 5 A to 10 A at 4 ms
+*
+* 跑法 / run: ohmseek examples/dcdc/buck_voltage_mode.cir --ctl examples/dcdc/buck_voltage_mode.c --tend 6m --out buck_voltage_mode.csv --html buck_voltage_mode.html
+
+V  Vin  vin 0 24
+GATE HS ext
+GATE LS ext
+M  Q1   vin sw gate=HS ron=8m vf=0.7 rd=5m single=1
+M  Q2   sw 0   gate=LS ron=4m vf=0.7 rd=5m single=1
+L  L1   sw vo  4.7u
+R  ESR  vo c   5m
+C  Co   c 0    330u
+R  RL   vo 0   1
+GATE STEP period=100m on=4m off=100m
+S  S1   vo ls  gate=STEP ron=1m
+R  RL2  ls 0   1
+.probe Vo = v(vo)
+.probe iL = i(L1)
+.probe Io = i(RL) + i(RL2)
+.period 2u
