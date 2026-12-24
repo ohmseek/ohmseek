@@ -152,10 +152,10 @@ fn bad_outputs_stop_the_run() {
 #[test]
 fn interface_version_is_checked() {
     let d = dir("api");
-    let (o, _) = run_with(&d, "v2.c", "#define OHMSEEK_CTL_FOR 1\n", "#define OHMSEEK_CTL_FOR 2\n", "en");
+    let (o, _) = run_with(&d, "v3.c", "#define OHMSEEK_CTL_FOR 1\n", "#define OHMSEEK_CTL_FOR 3\n", "en");
     assert!(!o.status.success() && text(&o).contains("interface version"), "{}", text(&o));
     let (o, _) = run_with(&d, "v2b.c", "{ return OHMSEEK_CTL_FOR; }", "{ return 2; }", "en");
-    assert!(o.status.code() == Some(2) && text(&o).contains("written for interface version 2"), "{}", text(&o));
+    assert!(o.status.code() == Some(2) && text(&o).contains("written for interface version 2") && text(&o).contains("ohmseek --ctl"), "{}", text(&o));
 }
 
 #[test]

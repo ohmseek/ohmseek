@@ -59,8 +59,8 @@ fn examples_in_agents_md_run() {
     // C 控制的 Buck：稳到 5 V，电流到 2 A，起机不过冲太多
     std::fs::write(d.join("buck_c.cir"), block("netlist-ctl")).unwrap();
     std::fs::write(d.join("buck_c.c"), block("c")).unwrap();
-    run(env!("CARGO_BIN_EXE_totem_pfc"), &command("totem_pfc buck_c.cir"), &d);
-    let (vo, il) = (column(&d.join("buck_c.csv"), "Vbus"), column(&d.join("buck_c.csv"), "iL"));
+    run(env!("CARGO_BIN_EXE_ohmseek"), &command("ohmseek buck_c.cir"), &d);
+    let (vo, il) = (column(&d.join("buck_c.csv"), "Vo"), column(&d.join("buck_c.csv"), "iL"));
     let (ve, ie) = (vo.last().unwrap().1, il.last().unwrap().1);
     assert!((ve - 5.0).abs() < 0.05 && (ie - 2.0).abs() < 0.1, "Vo {ve} iL {ie}");
     let peak = vo.iter().fold(0.0f64, |m, x| m.max(x.1));

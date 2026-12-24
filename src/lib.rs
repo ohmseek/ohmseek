@@ -16,5 +16,6 @@ pub mod dmat;
 pub mod html;
 pub mod layout;
 pub mod numfmt;
+pub mod pwm;
 pub mod sim;
 pub mod trace;

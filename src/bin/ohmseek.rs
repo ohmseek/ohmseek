@@ -6,6 +6,9 @@
 //!     ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--out 文件.csv] [--html 文件.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]
 //!
 //! --pss：先求周期稳态（打靶），再记录 K 个周期（默认 1）；周期取 `.period` 或第一个门极的周期。
+//! --ctl 控制.c [--trace t0 t1] [--cc 编译器]：网表里的外部门极（`GATE 名字 ext`）由 C 控制代码驱动（接口第 2 版，见
+//! `examples/ohmseek_ctl.h` 和 `src/pwm.rs`）。CSV 改成每次控制计算一行：t_s, C 代码读的输入, 登记表变量；
+//! --trace 另记这段时间里每次开关动作（`<out>.trace.csv`），网页改看这一段。只编译命令行上给出的文件，网表里不能指定。
 //! 收敛 = 相对残差 < --tol，或残差停滞在刻度量化 / 舍入的残差底（meta 里 floor_limited=true，见 Sim::pss_with）。
 //! 不带 --pss：从 0 瞬态跑到 --tend，只记录 t ≥ --from 的部分。
 //! --html：另存一个单文件网页（电路图 + 波形），双击就能看；电路图布局取网表旁边的同名 .layout，没有就自动排。
@@ -13,7 +16,9 @@
 //! 电感电流因无续流通路被强制清零时，结束时在 stderr 汇总警告（次数、丢弃储能），meta 的 stats 里也有。
 //! CSV 列：t_s, kind（0 子步 / 1 事件前 / 2 事件后 / 3 过零）, ev（过零的 watch 下标）, 门极状态, s(开关) 状态, 全部探针。
 
+use ohmseek::cctl::CtlLib;
 use ohmseek::circuit::{parse_num, Circuit};
+use ohmseek::pwm::PwmCtl;
 use ohmseek::sim::Sim;
 use ohmseek::{lang, tr, trace};
 use std::time::Instant;
@@ -29,14 +34,64 @@ fn arg(args: &[String], k: &str) -> Option<String> {
     args.iter().position(|a| a == k).and_then(|i| args.get(i + 1).cloned())
 }
 
+/// 写网页：`csv` 是波形表，C 控制代码（有的话）排在网表前面。标题只写文件名：网页发给别人时不带本机目录
+fn page(h: &str, c: &Circuit, path: &str, net: &str, csv: &str, ctl: Option<ohmseek::html::Source>) -> Result<(), String> {
+    let name = ohmseek::html::file_name(path);
+    let mut src: Vec<_> = ctl.into_iter().collect();
+    src.push(ohmseek::html::Source { name: &name, text: net, control: false, samples: "", vars: &[] });
+    ohmseek::html::write(h, [&name, &name], csv, &ohmseek::layout::drawing_for(c, path)?, &src)
+}
+
+/// C 控制代码闭环
+fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> Result<(), String> {
+    if args.iter().any(|a| a == "--pss" || a == "--from") {
+        return Err(tr!("--ctl 不能和 --pss、--from 一起用：控制代码要从 0 开始跑，用 --tend 给时长，用 --trace t0 t1 看其中一段", "--ctl cannot be combined with --pss or --from: control code runs from 0; set the length with --tend and use --trace t0 t1 to look at part of the run"));
+    }
+    let tend = arg(args, "--tend").ok_or_else(|| tr!("--ctl 要用 --tend 给出仿真时长，例如 --tend 20m", "--ctl needs --tend, the length of the simulation, for example --tend 20m")).and_then(|s| parse_num(&s))?;
+    let win = trace::window_arg(args, tend)?;
+    let hmax = arg(args, "--hmax").map(|s| parse_num(&s)).transpose()?.unwrap_or_else(|| c.period.map_or(1e-7, |p| p / 400.0));
+    let out = arg(args, "--out").unwrap_or_else(|| "ohmseek_out.csv".into());
+    let (lib, ctl_name, ctl_text) = CtlLib::load(c, Some(file), (b"", ""), arg(args, "--cc").as_deref(), 2)?;
+    let mut sim = Sim::new(c, hmax)?;
+    let mut ctl = PwmCtl::new(&lib, c)?;
+    let t0 = Instant::now();
+    let rows = ohmseek::ctl::run_traced(&mut sim, &mut ctl, tend, win)?;
+    let wall = t0.elapsed().as_secs_f64();
+    let save = |p: &str, s: &str| std::fs::write(p, s).map_err(|e| tr!("写 {p}：{e}", "cannot write {p}: {e}"));
+    save(&out, &ctl.csv)?;
+    let extra = format!("\"control\":{},\"wall_s\":{{\"sim\":{wall:.6}}}", trace::jstr(&ctl_name));
+    let meta = trace::meta_json(c, &sim, path, ctl.steps, &extra);
+    save(&(out.trim_end_matches(".csv").to_string() + ".meta.json"), &meta)?;
+    let traced = rows.map(|r| trace::write_files(c, &sim, &r, &out, path, &extra)).transpose()?;
+    if let Some(h) = arg(args, "--html") {
+        let samples = win.map_or(String::new(), |(a, b)| trace::samples_in(&ctl.csv, a, b));
+        let detail = traced.map(|(p, _)| std::fs::read_to_string(&p).map_err(|e| tr!("读 {p}：{e}", "cannot read {p}: {e}"))).transpose()?;
+        let vars = lib.var_units();
+        let src = ohmseek::html::Source { name: &ctl_name, text: &ctl_text, control: true, samples: &samples, vars: &vars };
+        page(&h, c, path, net, detail.as_deref().unwrap_or(&ctl.csv), Some(src))?;
+    }
+    eprintln!("{meta}");
+    for w in sim.warnings() {
+        eprintln!("{}", tr!("[ohmseek] 警告：{w}", "[ohmseek] warning: {w}"));
+    }
+    Ok(())
+}
 
 /// 命令行主体（args 不含程序名）；Err = 退出码 2
 fn run(args: Vec<String>) -> Result<(), String> {
-    let path = args.first().ok_or_else(|| tr!("用法：ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]\nOhmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布", "usage: ohmseek <netlist> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang en|zh]\nOhmseek is free software under AGPL-3.0-only; copyright holder: see README"))?;
+    let path = args.first().ok_or_else(|| tr!("用法：ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]\n      ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1] [--cc 编译器] [--out x.csv] [--html x.html]\nOhmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布", "usage: ohmseek <netlist> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang en|zh]\n       ohmseek <netlist> --ctl control.c --tend T [--trace T0 T1] [--cc compiler] [--out x.csv] [--html x.html]\nOhmseek is free software under AGPL-3.0-only; copyright holder: see README"))?;
     let text = std::fs::read_to_string(path).map_err(|e| tr!("读 {path}：{e}", "cannot read {path}: {e}"))?;
     let num = |k: &str, d: f64| -> Result<f64, String> { arg(&args, k).map(|s| parse_num(&s)).transpose().map(|v| v.unwrap_or(d)) };
     let t_build = Instant::now();
     let c = Circuit::parse(&text)?;
+    if args.iter().any(|a| a == "--ctl") {
+        let f = arg(&args, "--ctl").ok_or_else(|| tr!("--ctl 后面要写控制代码文件", "--ctl needs a control file after it"))?;
+        return run_ctl(&args, &c, path, &text, &f);
+    }
+    if let Some(g) = c.gates.iter().find(|g| g.ext) {
+        let g = &g.name;
+        return Err(tr!("门极 {g} 是外部门极（GATE {g} ext），要用 --ctl 控制.c 给出驱动它的控制代码", "gate {g} is external (GATE {g} ext); give the control code that drives it with --ctl FILE.c"));
+    }
     let period = c.period.or(c.gates.iter().find(|g| !g.ext).map(|g| g.period));
     let hmax = num("--hmax", period.map_or(1e-6, |p| p / 400.0))?;
     let out = arg(&args, "--out").unwrap_or_else(|| "ohmseek_out.csv".into());
@@ -89,10 +144,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     trace::write_csv(&c, &rows, &out)?;
     if let Some(h) = arg(&args, "--html") {
         let csv = std::fs::read_to_string(&out).map_err(|e| tr!("读 {out}：{e}", "cannot read {out}: {e}"))?;
-        // 标题只写文件名：网页发给别人时不带本机目录
-        let name = ohmseek::html::file_name(path);
-        let src = [ohmseek::html::Source { name: &name, text: &text, control: false, samples: "", vars: &[] }];
-        ohmseek::html::write(&h, [&name, &name], &csv, &ohmseek::layout::drawing_for(&c, path)?, &src)?;
+        page(&h, &c, path, &text, &csv, None)?;
     }
     let extra = format!(
         "\"pss\":{pss_info},\"wall_s\":{{\"build\":{:.6},\"sim\":{:.6}}}",

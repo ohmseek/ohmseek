@@ -41,6 +41,19 @@ pub fn run_controlled<C: Controller + ?Sized>(sim: &mut Sim, ctl: &mut C, end: i
     }
 }
 
+/// 带控制器跑到 `tend` 秒；给了 `win` 就把这段时间里每次开关动作记下来返回
+pub fn run_traced<C: Controller + ?Sized>(sim: &mut Sim, ctl: &mut C, tend: f64, win: Option<(f64, f64)>) -> Result<Option<Vec<crate::sim::Row>>, String> {
+    let mut rows = None;
+    if let Some((a, b)) = win {
+        run_controlled(sim, ctl, to_ticks(a))?;
+        sim.rec = Some(vec![]);
+        run_controlled(sim, ctl, to_ticks(b))?;
+        rows = sim.rec.take();
+    }
+    run_controlled(sim, ctl, to_ticks(tend))?;
+    Ok(rows)
+}
+
 /// 固定频率采样时钟（刻度整数，长仿真不漂）
 #[derive(Clone, Debug)]
 pub struct Clock {

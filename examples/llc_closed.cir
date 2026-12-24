@@ -1,0 +1,39 @@
+* 半桥 LLC 闭环 400 V → 12 V / 240 W，控制算法是 C 代码（llc_closed.c）：软起动 + 电压环调频率
+* Closed-loop half-bridge LLC, 400 V to 12 V / 240 W; the control code is C (llc_closed.c): soft start + frequency control
+*   12 ms 时负载从 10 A 跳到 20 A / the load steps from 10 A to 20 A at 12 ms
+*   Rf、Cf 滤掉输出上的开关纹波再给 C 代码采样 / Rf and Cf remove switching ripple before the C code samples the output
+*
+* 跑法 / run: ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --html llc_c.html
+
+V  Vg   vin 0 400
+GATE HS ext
+GATE LS ext
+M  Q1   vin sw gate=HS ron=100m vf=0.7 rd=10m coss=150p
+M  Q2   sw 0   gate=LS ron=100m vf=0.7 rd=10m coss=150p
+L  Lr   sw a   75u
+L  Lm   a b    375u
+C  Cr   b 0    33n
+K  T    16:1:1  a b  s1 0  0 s2
+D  D1   s1 vo  vf=0.5
+D  D2   s2 vo  vf=0.5
+R  ESR  vo c   2m
+C  Co   c 0    3000u
+R  RL   vo 0   1.2
+R  Rf   vo fb  1k
+C  Cf   fb 0   10n
+GATE STEP period=100m on=12m off=100m
+S  S1   vo ls  gate=STEP ron=1m
+R  RL2  ls 0   1.2
+
+.probe iLr  = i(Lr)
+.probe iLm  = i(Lm)
+.probe ip   = i(Lr) - i(Lm)
+.probe vCr  = v(b)
+.probe Vsw  = v(sw)
+.probe iD1  = i(D1)
+.probe iD2  = i(D2)
+.probe Io   = i(RL) + i(RL2)
+.probe Vo   = v(vo)
+.probe Vfb  = v(fb)
+.watch i(Lr) i(Lm)
+.period 10u

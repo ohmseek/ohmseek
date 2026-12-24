@@ -4,7 +4,7 @@
 
 Everything needed to go from a one-sentence request to a simulation result, for any assistant that can read files and run commands. No API, plugin or account is involved: write a text netlist, run one command, read a CSV.
 
-The programs are `ohmseek` (circuits with fixed gate timing), `totem_pfc` (closed loop with control code in C) and `ohmseek_ac` (frequency response and compensator design, see [docs/ac.md](docs/ac.md), in Chinese). In the Windows archive they sit next to this file: run them from this folder, as `.\ohmseek.exe` in PowerShell. Built from source, they are in `target/release/`.
+The programs are `ohmseek` (any circuit, open loop or with control code in C), `totem_pfc` (the totem-pole PFC example) and `ohmseek_ac` (frequency response and compensator design, see [docs/ac.md](docs/ac.md), in Chinese). In the Windows archive they sit next to this file: run them from this folder, as `.\ohmseek.exe` in PowerShell. Built from source, they are in `target/release/`.
 
 ## Workflow
 
@@ -66,7 +66,7 @@ One element per line. The first word is the type and the second is the name, so 
 | `M name drain source gate=G ron=10m vf=0.7 rd=5m coss=200p single=0` | MOSFET: channel, body diode (`vf`, `rd`) and fixed `coss`. `single=1` turns the body diode off while the gate is on |
 | `K name n1:n2:n3 a1 b1 a2 b2 a3 b3` | Ideal transformer, two nodes per winding, dotted end first. Magnetizing inductance is infinite: add an `L` across a winding, and another in series for leakage |
 | `GATE name period=5u on=0 off=2u` | Periodic gate, conducting from `on` to `off`; both within 0 and `period`; `on` > `off` wraps around |
-| `GATE name ext` | Gate driven by C control code (only with `totem_pfc`) |
+| `GATE name ext` | Gate driven by C control code, see `--ctl` below |
 | `.probe name = expr` | Named signal: a sum of `[number*]signal` terms, for example `i(Lr) - i(Lm)`, `v(a,b)`, `0.5*v(c)`. No products of signals |
 | `.watch signal ...` | Insert exact samples where these signals cross zero |
 | `.ic v(node)=5 i(L1)=2` | Initial values: node voltages and inductor currents only |
@@ -86,32 +86,59 @@ CSV columns: `t_s`, `kind` (0 step, 1 just before an event, 2 just after it, 3 z
 - With `--pss`, `t_s` does not start at 0.
 - `my.meta.json` is written next to `my.csv`. Check that `pss.converged` is `true`, and look at `stats.inductor_cuts`: above 0 means an inductor current had no path and was forced to zero, usually a mistake in the circuit.
 
-## `totem_pfc`: closed loop with control code in C
+## Closed loop with control code in C
 
-The control code is an ordinary C file, compiled and run in the loop with the circuit; the algorithm part can go into a DSP project as is. The bundled example is a 1 kW totem-pole PFC with a voltage loop and a current loop:
+The control code is an ordinary C file, compiled and run in the loop with the circuit; the algorithm part can go into a DSP project as is. It works for any topology: the C file names the signals it reads and the gates it drives. The bundled example is a half-bridge LLC with soft start, a voltage loop that sets the frequency, and a load step at 12 ms:
 
 ```
-totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html --lang en
+ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --html llc_c.html --lang en
 ```
 
 | Option | Meaning |
 |---|---|
-| `--ctl file.c` | Control code to use, compiled on every run. **Always give it.** `--ctl builtin` uses the copy inside the program |
-| `--tend T` | Length of the simulation (default 0.4) |
-| `--trace T0 T1` | Also record every switching event in this window, to `<out>.trace.csv`. The page then shows this window |
+| `--ctl file.c` | Control code, compiled on every run |
+| `--tend T` | Length of the simulation, required. The run starts at 0; `--pss` and `--from` do not work with `--ctl` |
+| `--trace T0 T1` | Also record every switching event in this window, to `<out>.trace.csv` (same columns as an open-loop CSV). The page then shows this window |
 | `--cc path` | C compiler. Otherwise: `OHMSEEK_CC`, the bundled one (full Windows archive; the first run unpacks it, which takes a while), then `gcc` / `cc` on PATH |
 
-`<out>` has one row per control period: `t_s,vac,iL,Vbus`, then the variables in the C table. These rows are equally spaced.
+`<out>` has one row per control step: `t_s`, the inputs, then the variables in the C table. For switching ripple or device currents use `--trace`; its rows are not equally spaced.
 
-To tune or change the control, copy `examples/totem_pfc.c`, edit the copy, and pass it with `--ctl`.
+To write your own, start from the buck below or copy `examples/llc_closed.c`.
 
-### What this interface can and cannot do
+### The interface
 
-It drives **one half bridge with one duty cycle**. The netlist must contain `GATE HS ext`, `GATE LS ext` and three probes named `vac`, `iL` and `Vbus`. Every control period the C code gets `in[0..2]` = these three probes and returns `out[0]` = high-side duty (0 to 1) and `out[1]` (1 = both switches off). The duty takes effect one period later. The high-side pulse is centred in the period, the dead time is 100 ns, and sampling is at the start of the period, in the middle of the low-side pulse. All three are fixed.
+The C file defines `OHMSEEK_CTL_FOR 2`, includes `ohmseek_ctl.h` (supplied by the program, no need to copy it) and implements:
 
-A buck or boost with one half bridge fits: the probe names are fixed, but you decide what they measure. Phase shift, frequency control (LLC), several duty cycles or more inputs do **not** fit in this version; tell the user so instead of forcing it. Those circuits can still be simulated open loop with `ohmseek`.
+| Function | Returns or does |
+|---|---|
+| `ohmseek_ctl_fs` | Control frequency in Hz, up to 10 MHz. `0` = once per PWM period, at its start |
+| `ohmseek_ctl_inputs` | Names of the signals to read, separated by spaces: `.probe` names, `v(node)`, `i(element)` |
+| `ohmseek_ctl_gates` | Names of the gates to drive (at most 16). It must list every `GATE name ext` in the netlist; other gates may have fixed timing, for example a load-step switch |
+| `ohmseek_ctl_init` | Resets the state |
+| `ohmseek_ctl_step(in, pwm)` | One control step. `in[]` and `pwm->gate[]` follow the order of the two lists |
+| `ohmseek_ctl_vars` | Table of variables to add to the CSV and the page |
 
-The PF and THD line printed for runs of 0.1 s or more assumes a 50 Hz input; ignore it for DC-DC circuits.
+`pwm` is like the shadow registers of one PWM timer:
+
+- `pwm->freq`: PWM frequency in Hz, common to all gates. Set it on every step or at least once.
+- `pwm->gate[k].on`, `.off`: gate k conducts from `on` to `off`, as fractions of the period from 0 to 1. `on` > `off` wraps around the end of the period; equal values keep it off.
+- `ohmseek_leg(pwm, hi, lo, duty, phase, dead)` fills in a complementary pair: `gate[hi]` conducts for `duty` starting at `phase`, `gate[lo]` for the rest, and each turn-on is delayed by `dead` seconds. Set `pwm->freq` first.
+- New values take effect together at the start of the next PWM period. The first PWM period has no pulses.
+- `pwm->off = 1` turns every gate off at once; after it goes back to 0, pulses resume at the start of the next period.
+
+| Topology | In `ohmseek_ctl_step` |
+|---|---|
+| Buck, boost, one PFC leg | `ohmseek_leg(pwm, 0, 1, duty, 0.5 - 0.5*duty, dead)`: the pulse is centred, so with `fs` 0 the current sampled at the start of the period is its average |
+| LLC | `pwm->freq = f; ohmseek_leg(pwm, 0, 1, 0.5, 0.0, dead)` |
+| Phase-shifted full bridge, dual active bridge | One call per leg with duty 0.5 and different `phase` |
+| Two interleaved phases | `phase` differing by 0.5, each with its own duty |
+
+Two things to get right in a closed loop:
+
+- Sampling an output that still has switching ripple makes the reading beat slowly when the switching frequency changes. Put a small RC filter in the netlist and sample behind it, as `examples/llc_closed.cir` does.
+- Check the whole run, not only its end: start-up overshoot, whether the loop had settled before the load step, and whether it is still oscillating afterwards. Tell the user the start-up peak along with the regulation numbers.
+
+What it cannot do: gates with different PWM frequencies in one run, control code that runs at a mid-period instant with `fs` 0 (use a fixed `fs`), or actions between control steps such as a peak-current comparator. Tell the user so instead of forcing it.
 
 ### Example: buck, 12 V to 5 V, with a voltage loop and a current loop in C
 
@@ -128,9 +155,10 @@ L  L1   sw vo  10u
 R  ESR  vo c   10m
 C  Co   c 0    100u
 R  RL   vo 0   2.5
-.probe vac  = v(vin)
-.probe iL   = i(L1)
-.probe Vbus = v(vo)
+.probe Vin = v(vin)
+.probe iL  = i(L1)
+.probe Vo  = v(vo)
+.period 5u
 ```
 
 `buck_c.c`:
@@ -156,17 +184,19 @@ static void ctl_step(Ctl *s, float vin, float il, float vo)
 }
 
 #ifdef OHMSEEK_SIM
-#define OHMSEEK_CTL_FOR 1
+#define OHMSEEK_CTL_FOR 2
 #include "ohmseek_ctl.h"
 static Ctl s;
 OHMSEEK_EXPORT int ohmseek_ctl_api(void) { return OHMSEEK_CTL_FOR; }
-OHMSEEK_EXPORT double ohmseek_ctl_fs(void) { return FS; }
+OHMSEEK_EXPORT double ohmseek_ctl_fs(void) { return 0; }        /* 0 = once per PWM period */
+OHMSEEK_EXPORT const char *ohmseek_ctl_inputs(void) { return "Vin iL Vo"; }
+OHMSEEK_EXPORT const char *ohmseek_ctl_gates(void) { return "HS LS"; }
 OHMSEEK_EXPORT void ohmseek_ctl_init(void) { s.integ = s.iref = s.duty = 0.0f; }
-OHMSEEK_EXPORT void ohmseek_ctl_step(const double *in, double *out)
+OHMSEEK_EXPORT void ohmseek_ctl_step(const double *in, ohmseek_pwm *pwm)
 {
     ctl_step(&s, (float)in[0], (float)in[1], (float)in[2]);
-    out[0] = s.duty;
-    out[1] = 0;
+    pwm->freq = FS;
+    ohmseek_leg(pwm, 0, 1, s.duty, 0.5 - 0.5 * s.duty, 100e-9);  /* centred pulse, 100 ns dead time */
 }
 static const ohmseek_var vars[] = {       /* extra CSV columns and waveforms */
     OHMSEEK_FLOAT(s.iref, "iref", "A"),
@@ -177,10 +207,18 @@ OHMSEEK_EXPORT const ohmseek_var *ohmseek_ctl_vars(int *n) { *n = 2; return vars
 ```
 
 ```
-totem_pfc buck_c.cir --ctl buck_c.c --tend 5m --out buck_c.csv --html buck_c.html --lang en
+ohmseek buck_c.cir --ctl buck_c.c --tend 5m --out buck_c.csv --html buck_c.html --lang en
 ```
 
-`ohmseek_ctl.h` is supplied by the program; you do not need to copy it. `examples/ohmseek_ctl.h` is there to read.
+## `totem_pfc`: the totem-pole PFC example
+
+A 1 kW totem-pole PFC with a voltage loop and a current loop. Its C file uses version 1 of the interface, which is fixed to this circuit (inputs `vac`, `iL`, `Vbus`; one duty cycle for gates `HS` and `LS`), so it has its own program:
+
+```
+totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html --lang en
+```
+
+It takes the same `--trace` and `--cc`. **Always give `--ctl`**; `--ctl builtin` uses the copy inside the program. To tune the control, copy `examples/totem_pfc.c`, edit the copy and pass it with `--ctl`. The PF and THD line at the end assumes a 50 Hz input. For any other circuit use `ohmseek --ctl`.
 
 ## Many operating points
 

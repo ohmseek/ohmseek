@@ -44,7 +44,7 @@ cargo build --release
 cargo test --release
 ```
 
-程序在 `target/release/`。Windows 上没装 Visual Studio 链接器时，用 `python build.py build`（需要 `stable-x86_64-pc-windows-gnu` 工具链）。跑测试还要一个 C 编译器（gcc 或 cc，见下文「控制算法用 C 写」），PFC 例子的控制代码是 C。
+程序在 `target/release/`。Windows 上没装 Visual Studio 链接器时，用 `python build.py build`（需要 `stable-x86_64-pc-windows-gnu` 工具链）。跑测试还要一个 C 编译器（gcc 或 cc，见下文「控制算法用 C 写」），例子的控制代码是 C。
 
 ## 例子
 
@@ -52,24 +52,27 @@ cargo test --release
 |---|---|---|
 | 同步 Buck | 12 V → 约 4.8 V，200 kHz，带死区 | `ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv --html buck.html` |
 | 半桥 LLC | 400 V → 12 V / 240 W，100 kHz，二极管整流 | `ohmseek examples/llc_400v12v.cir --pss --record 3 --out llc.csv --html llc.html` |
+| LLC 闭环 | 400 V → 12 V，C 代码调频稳压：软起动，12 ms 时负载从 10 A 跳到 20 A | `ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --html llc_c.html` |
 | 图腾柱 PFC | 230 Vac → 400 V / 1 kW，数字双闭环 | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html` |
 | 图腾柱 PFC 的开关细节 | 同上，看峰值附近 100 µs 里每次开关动作 | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --trace 0.305 0.3051 --out pfc_sw.csv --html pfc_sw.html` |
 | 环路扫频 | 同步 Buck 的开环传函和环路增益 | 见 [docs/ac.md](docs/ac.md) |
 
 ### 控制算法用 C 写
 
-PFC 例子的控制算法是 C 代码：`examples/totem_pfc.c`（加上头文件 `examples/ohmseek_ctl.h`）。每次运行 `totem_pfc` 时现编现载，改完这个 .c，用同一条命令重跑就生效，不用重新编译 Ohmseek：
+网表里把门极写成 `GATE 名字 ext`，再用 `--ctl` 给一份 C 代码，就由它来发波。每次运行都现编现载，改完 .c 用同一条命令重跑就生效，不用重新编译 Ohmseek：
 
 ```
-totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html
+ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --html llc_c.html
 ```
 
-- `--ctl` 指定用哪份控制代码。只编译命令行上明确给出的文件，网表里不能指定。写 `--ctl builtin` 或不写，用的是编在程序里的那份；不写 `--ctl` 而网表旁边的同名 .c 又被改过时，会停下来提示，不会悄悄忽略你的改动；
-- 这个接口现在驱动一个半桥：输入三个探针，输出一个占空比。单个半桥的 Buck、Boost 也能用（[AGENTS.md](AGENTS.md) 里有一个 Buck 例子）；移相、LLC 调频、多路占空比还不支持，这些电路目前只能用 `ohmseek` 开环仿真；
+- 只编译命令行上明确给出的文件，网表里不能指定；
+- C 代码自己写明读哪些信号、驱动哪些门极，每次算出开关频率和每个门极的开通、关断时刻。调频（LLC）、调占空比（Buck、Boost）、移相全桥、交错并联都能写；接口说明和一个 Buck 双环例子见 [AGENTS.md](AGENTS.md)；
+- 新值在下一个 PWM 周期开始时一起生效，和芯片里的影子寄存器一样。一次仿真里所有门极共用一个频率，还不支持峰值电流比较器这类周期中间的动作；
+- 图腾柱 PFC 例子有自己的程序 `totem_pfc`，它的 C 代码用的是只适合这个电路的第 1 版接口。用它时 `--ctl builtin` 或不写 `--ctl`，用的是编在程序里的那份控制代码；网表旁边的同名 .c 改过却没写 `--ctl`，会停下来提示；
 - 同一份 C 控制代码，仿真和 DSP 共用：算法部分是 C99、只用 32 位 float，不用 malloc、stdio、全局时间和操作系统，状态都在一个结构体里，入口只有初始化和每个控制周期调一次的计算。外设配置（ADC 采样时刻、PWM、死区、中断）要自己写，执行时间要在真芯片上量；
 - 想在网页上看的变量，在文件末尾的登记表里加一行 `OHMSEEK_FLOAT(变量, "名字", "单位")`，就多一条可选波形和一列 CSV（排在原有列后面）。登记表只在仿真编译时生效（`#ifdef OHMSEEK_SIM`），DSP 上不占代码；
 - 网页「控制算法」面板显示这次真正用的那份 .c；点代码里带下划线的变量名，把它加进或去掉波形；点波形名字，跳到算出它的那一行。C 变量只在控制时刻更新，画成阶梯；
-- 编译不过时原样给出编译器的「文件:行号: 错误」，退出码非 0；警告照常显示，不拦。C 代码算出 NaN、无穷或越界的占空比会直接报错停下。
+- 编译不过时原样给出编译器的「文件:行号: 错误」，退出码非 0；警告照常显示，不拦。C 代码算出 NaN、无穷，或越界的频率、占空比，会直接报错停下。
 
 **C 编译器**：完整版压缩包里带了 w64devkit（gcc），第一次运行时解压到 `%PUBLIC%\w64devkit-2.11`（约 750 MB，只解压一次；这个目录用纯英文路径，是因为编译器放在中文路径下链接会失败）。精简版不带，要自己装 gcc。查找顺序：`--cc 路径` → 环境变量 `OHMSEEK_CC` → 随包的 w64devkit → PATH 里的 `gcc` / `cc`。Linux、macOS 用系统的 `cc` 编成 .so（Linux 上每次更新都跑自动测试，macOS 还没有实测）。
 
@@ -102,10 +105,13 @@ R  RL   vo 0   2.5
 ```
 ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H]
              [--out 文件.csv] [--html 文件.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]
+ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1] [--cc 编译器] [--out 文件.csv] [--html 文件.html]
 ```
 
 - `--pss`：直接求周期稳态，再记录 K 个周期，不用等它慢慢跑稳；
 - 不带 `--pss`：从初值瞬态跑到 `--tend`，只记录 `--from` 之后的部分；
+- `--ctl`：由 C 控制代码发波，见上文「控制算法用 C 写」。CSV 每次控制计算一行；
+- `--trace T0 T1`：另记一段时间里每次开关动作的高分辨率波形（门极、电感电流等），网页上 C 变量对齐到真实的采样时刻；
 - 除了 CSV，还会写一个 `.meta.json`，里面有事件数、用时和收敛情况。没收敛时退出码是 2，不会当成正常结果；
 - 提示默认跟系统语言走，`--lang en` 或环境变量 `OHMSEEK_LANG=en` 换成英文。
 
@@ -114,9 +120,6 @@ PFC 例子另有一个程序：
 ```
 totem_pfc <网表> [--tend T] [--trace T0 T1] [--ctl 控制.c|builtin] [--cc 编译器] [--out 文件.csv] [--html 文件.html]
 ```
-
-- `--trace T0 T1`：另记一段时间里每次开关动作的高分辨率波形（门极、电感电流等），网页上 C 变量对齐到真实的采样时刻；
-- `--ctl`、`--cc`：见上文「控制算法用 C 写」。
 
 ## 为什么快
 
@@ -140,7 +143,7 @@ Ohmseek 引擎（`src/`、`viewer/` 等）按 [AGPL-3.0-only](LICENSE) 发布。
 - 改了 Ohmseek 再发给别人，或者改了以后放到网上给人用，要按 AGPL-3.0-only 提供源码；
 - 想集成进闭源产品，请联系我们购买商业授权：<chenkenan@rkdianzi.com>。
 
-例子控制代码 `examples/totem_pfc.c` 和头文件 `examples/ohmseek_ctl.h` 按 [MIT](examples/LICENSE-MIT) 发布，和引擎的许可证分开：可以照着改、放进你自己的产品固件，不用公开你的固件源码，保留文件头的版权和许可声明即可。
+例子控制代码 `examples/totem_pfc.c`、`examples/llc_closed.c` 和头文件 `examples/ohmseek_ctl.h` 按 [MIT](examples/LICENSE-MIT) 发布，和引擎的许可证分开：可以照着改、放进你自己的产品固件，不用公开你的固件源码，保留文件头的版权和许可声明即可。
 
 完整版压缩包里随附的 w64devkit 编译器是第三方软件，按它自己的许可证分发，见压缩包里的 `compiler/` 目录。
 

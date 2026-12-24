@@ -3,18 +3,51 @@
 
 //! C 控制代码：用户的 .c 编译成动态库（Windows .dll / 其他 .so）载入，每个控制周期调一次。
 //!
+//! - 接口有两版：第 1 版（`totem_pfc` 用）是固定的三个输入、一个占空比；第 2 版（`ohmseek --ctl` 用，见 `pwm.rs`）
+//!   由 C 代码写明读哪些探针、驱动哪些门极，输出 PWM 频率和每个门极的开关时刻。
 //! - 接口见 `examples/ohmseek_ctl.h`（编译时用程序自带的这份，版本号在编译期和载入时各核对一次）。
 //! - 找编译器：`--cc` → 环境变量 `OHMSEEK_CC` → 随包的 w64devkit（Windows，第一次用时解压到 `%PUBLIC%\w64devkit-2.11`）
 //!   → PATH 里的 gcc / cc。
 //! - 源文件复制到纯英文的临时目录里编译（编译器放中文路径下会出错），报错里的文件名换回用户给的路径；用完整个目录删掉。
 //! - 不用第三方 crate：Windows 直接调 LoadLibraryW / GetProcAddress，其他系统调 dlopen / dlsym。
 
+use crate::circuit::Circuit;
 use std::ffi::{c_char, c_void, CStr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// 本程序的接口版本（和 ohmseek_ctl.h 的 OHMSEEK_CTL_API 一致）
-pub const API: i32 = 1;
+/// 第 2 版一次最多驱动多少个门极（和 ohmseek_ctl.h 的 OHMSEEK_MAX_GATES 一致）
+pub const MAX_GATES: usize = 16;
+const MAX_INPUTS: usize = 64;
+
+/// 一个门极在一个 PWM 周期里的导通区间，按周期的比例（ohmseek_pulse）
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pulse {
+    pub on: f64,
+    pub off: f64,
+}
+
+/// 第 2 版的输出（ohmseek_pwm）
+#[repr(C)]
+#[derive(Clone, Debug, Default)]
+pub struct Pwm {
+    pub freq: f64,
+    pub off: i32,
+    pub gate: [Pulse; MAX_GATES],
+}
+
+/// CSV 里的数：float 变量按 f32 的最短写法，double 按 f64 的
+pub fn num(v: f64, f: Option<f32>) -> String {
+    let big = v != 0.0 && !(1e-4..1e9).contains(&v.abs());
+    match (f, big) {
+        (Some(x), false) => format!("{x}"),
+        (Some(x), true) => format!("{x:e}"),
+        (None, false) => format!("{v}"),
+        (None, true) => format!("{v:e}"),
+    }
+}
+
 /// 编译用户代码时用的头文件
 pub const HEADER: &str = include_str!("../examples/ohmseek_ctl.h");
 /// 随包编译器（完整版压缩包的 compiler 目录里）
@@ -367,7 +400,9 @@ impl CVar {
 type ApiFn = unsafe extern "C" fn() -> i32;
 type FsFn = unsafe extern "C" fn() -> f64;
 type InitFn = unsafe extern "C" fn();
-type StepFn = unsafe extern "C" fn(*const f64, *mut f64);
+/// 第 1 版第二个参数是 double[2]，第 2 版是 ohmseek_pwm，都是一个指针
+type StepFn = unsafe extern "C" fn(*const f64, *mut c_void);
+type NamesFn = unsafe extern "C" fn() -> *const c_char;
 type VarsFn = unsafe extern "C" fn(*mut i32) -> *const RawVar;
 
 /// 编好、载入的控制代码。字段顺序有讲究：先卸动态库，再删临时目录。
@@ -376,8 +411,11 @@ pub struct CtlLib {
     _dir: WorkDir,
     init: InitFn,
     step: StepFn,
-    /// 控制频率 Hz
+    /// 控制频率 Hz；第 2 版可以是 0 = 每个 PWM 周期算一次
     pub fs: f64,
+    /// 第 2 版：要读的探针、要驱动的门极（第 1 版为空）
+    pub inputs: Vec<String>,
+    pub gates: Vec<String>,
     pub vars: Vec<CVar>,
     /// 编译器的警告（原样）
     pub warnings: String,
@@ -392,9 +430,33 @@ pub fn valid_name(n: &str) -> bool {
 }
 
 impl CtlLib {
+    /// 编译载入控制代码：`file` 为 None 时用 `builtin`（源码, 文件名）。返回（库，显示名，源码文本）；编译器的警告打到 stderr
+    pub fn load(c: &Circuit, file: Option<&str>, builtin: (&[u8], &str), cc: Option<&str>, api: i32) -> Result<(CtlLib, String, String), String> {
+        let (bytes, shown, dir) = match file {
+            Some(f) => {
+                let b = std::fs::read(f).map_err(|e| tr!("读 {f}：{e}", "cannot read {f}: {e}"))?;
+                let dir = Path::new(f).parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf());
+                (b, f, dir)
+            }
+            None => (builtin.0.to_vec(), builtin.1, None),
+        };
+        // 电路探针已经占用的列名（采样输入都是探针）
+        let taken: Vec<&str> = c.probes.iter().map(|p| p.name.as_str()).collect();
+        let lib = CtlLib::build(&bytes, shown, dir.as_deref(), cc, &taken, api)?;
+        if !lib.warnings.is_empty() {
+            eprintln!("{}", tr!("C 编译器的警告（不影响运行）：\n{}", "C compiler warnings (the run continues):\n{}", lib.warnings));
+        }
+        Ok((lib, crate::html::file_name(shown), String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
+    /// 登记表的（名字，单位），给网页用
+    pub fn var_units(&self) -> Vec<(String, String)> {
+        self.vars.iter().map(|v| (v.name.clone(), v.unit.clone())).collect()
+    }
+
     /// 编译并载入。`src` 是源文件原样的字节，`shown` 是报错里显示的文件名，`user_dir` 让用户自己的头文件也找得到；
-    /// `taken` 是已经被占用的列名（输入量、电路探针），登记表不能和它们重名。
-    pub fn build(src: &[u8], shown: &str, user_dir: Option<&Path>, cc: Option<&str>, taken: &[&str]) -> Result<CtlLib, String> {
+    /// `taken` 是已经被占用的列名（输入量、电路探针），登记表不能和它们重名；`api` 是本程序要的接口版本（1 或 2）。
+    pub fn build(src: &[u8], shown: &str, user_dir: Option<&Path>, cc: Option<&str>, taken: &[&str], api: i32) -> Result<CtlLib, String> {
         let comp = find_compiler(cc)?;
         let dir = WorkDir::new()?;
         std::fs::write(dir.0.join(SRC), src).map_err(|e| tr!("写 {}：{e}", "cannot write {}: {e}", dir.0.display()))?;
@@ -429,23 +491,41 @@ impl CtlLib {
             let p = sys::sym(lib.0, n);
             if p.is_null() { Err(tr!("控制代码里没有 {n}（见 ohmseek_ctl.h）", "the control code does not define {n} (see ohmseek_ctl.h)")) } else { Ok(p) }
         };
-        let (api, fs, init, step, vars) = (get("ohmseek_ctl_api")?, get("ohmseek_ctl_fs")?, get("ohmseek_ctl_init")?, get("ohmseek_ctl_step")?, get("ohmseek_ctl_vars")?);
-        // 函数指针来自刚编好的库，签名由 ohmseek_ctl.h 约定
-        let (api, fs, init, step, vars) = unsafe {
+        // 函数指针来自刚编好的库，签名由 ohmseek_ctl.h 约定。先查版本：版本不同，后面的函数和签名也不同
+        let v = unsafe { std::mem::transmute::<*mut c_void, ApiFn>(get("ohmseek_ctl_api")?)() };
+        if v != api {
+            let hint = match v {
+                1 => tr!("；第 1 版的控制代码用 totem_pfc 跑", "; run version 1 control code with totem_pfc"),
+                2 => tr!("；第 2 版的控制代码用 ohmseek --ctl 跑", "; run version 2 control code with ohmseek --ctl"),
+                _ => String::new(),
+            };
+            return Err(tr!("控制代码按接口第 {v} 版写，这个程序用第 {api} 版，见 ohmseek_ctl.h{hint}", "the control code was written for interface version {v}, this program uses version {api}; see ohmseek_ctl.h{hint}"));
+        }
+        let names = |f: &str, max: usize| -> Result<Vec<String>, String> {
+            let p = unsafe { std::mem::transmute::<*mut c_void, NamesFn>(get(f)?)() };
+            let s = if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() };
+            let v: Vec<String> = s.split_whitespace().map(String::from).collect();
+            if v.is_empty() || v.len() > max {
+                let n = v.len();
+                return Err(tr!("{f}() 要给出 1 到 {max} 个名字，用空格分开；现在是 {n} 个", "{f}() must return 1 to {max} names separated by spaces; it returned {n}"));
+            }
+            if let Some(d) = v.iter().enumerate().find(|(i, x)| v[..*i].contains(x)).map(|(_, x)| x) {
+                return Err(tr!("{f}() 里 {d} 写了两次", "{f}() lists {d} twice"));
+            }
+            Ok(v)
+        };
+        let (inputs, gates) = if api == 2 { (names("ohmseek_ctl_inputs", MAX_INPUTS)?, names("ohmseek_ctl_gates", MAX_GATES)?) } else { (vec![], vec![]) };
+        let (fs, init, step, vars) = (get("ohmseek_ctl_fs")?, get("ohmseek_ctl_init")?, get("ohmseek_ctl_step")?, get("ohmseek_ctl_vars")?);
+        let (fs, init, step, vars) = unsafe {
             (
-                std::mem::transmute::<*mut c_void, ApiFn>(api),
                 std::mem::transmute::<*mut c_void, FsFn>(fs),
                 std::mem::transmute::<*mut c_void, InitFn>(init),
                 std::mem::transmute::<*mut c_void, StepFn>(step),
                 std::mem::transmute::<*mut c_void, VarsFn>(vars),
             )
         };
-        let v = unsafe { api() };
-        if v != API {
-            return Err(tr!("控制代码按接口第 {v} 版写，本程序是第 {API} 版，见 ohmseek_ctl.h", "the control code was written for interface version {v}, this program implements version {API}; see ohmseek_ctl.h"));
-        }
         let fs = unsafe { fs() };
-        if !(fs.is_finite() && fs > 0.0 && fs <= 10e6) {
+        if !(fs.is_finite() && (fs > 0.0 || (api == 2 && fs == 0.0)) && fs <= 10e6) {
             return Err(tr!("ohmseek_ctl_fs() 给出的控制频率 {fs} Hz 不合理（要在 0 到 10 MHz 之间）", "ohmseek_ctl_fs() returned an unreasonable control frequency {fs} Hz (must be between 0 and 10 MHz)"));
         }
         let mut n = -1i32;
@@ -478,7 +558,7 @@ impl CtlLib {
             }
             out_vars.push(CVar { name, unit, f: r.f, d: r.d });
         }
-        Ok(CtlLib { lib, _dir: dir, init, step, fs, vars: out_vars, warnings: msg, compiler: format!("{cname} ({})", comp.how) })
+        Ok(CtlLib { lib, _dir: dir, init, step, fs, inputs, gates, vars: out_vars, warnings: msg, compiler: format!("{cname} ({})", comp.how) })
     }
 
     pub fn init(&self) {
@@ -488,7 +568,13 @@ impl CtlLib {
     /// 一个控制周期：`inp` 3 个输入，`out` 2 个输出（接口第 1 版）
     pub fn step(&self, inp: &[f64; 3], out: &mut [f64; 2]) {
         let _ = &self.lib;
-        unsafe { (self.step)(inp.as_ptr(), out.as_mut_ptr()) }
+        unsafe { (self.step)(inp.as_ptr(), out.as_mut_ptr() as *mut c_void) }
+    }
+
+    /// 一次控制计算（接口第 2 版）：`inp` 按 `inputs` 的顺序
+    pub fn step_pwm(&self, inp: &[f64], out: &mut Pwm) {
+        assert_eq!(inp.len(), self.inputs.len());
+        unsafe { (self.step)(inp.as_ptr(), out as *mut Pwm as *mut c_void) }
     }
 }
 

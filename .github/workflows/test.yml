@@ -15,5 +15,6 @@ jobs:
       - uses: actions/checkout@v5
       # 测试要编 C 控制代码：两个镜像都自带 C 编译器（Windows 上是 PATH 里的 MinGW gcc，Ubuntu 上是 cc）
       - run: cargo test --release
+      - run: cargo run --release --bin ohmseek -- examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --html llc_c.html
       - run: cargo run --release --bin totem_pfc -- examples/totem_pfc.cir --tend 0.05 --out pfc.csv --html pfc.html
       - run: cargo run --release --bin ohmseek -- examples/llc_400v12v.cir --pss --record 1 --out llc.csv --html llc.html

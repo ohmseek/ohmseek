@@ -2,6 +2,7 @@
 // Copyright (C) 2026 宁波锐克尔电子有限公司
 
 //! 例子：图腾柱 PFC 双闭环，控制算法是一份 C 代码（同一份可以放进 DSP 工程）。
+//! 这个程序的 C 接口是第 1 版，固定驱动一个半桥；别的电路用 `ohmseek 网表 --ctl 控制.c`（第 2 版，见 `src/pwm.rs`）。
 //!
 //!     totem_pfc [网表] [--ctl 控制.c] [--cc 编译器] [--tend 0.4] [--out pfc.csv] [--html pfc.html] [--trace t0 t1] [--lang zh|en]
 //!
@@ -16,9 +17,9 @@
 //! CSV 每个控制周期一行：t_s, vac, iL, Vbus（采样值），后面是 C 代码登记表里的变量，按登记顺序。
 //! --trace t0 t1：把 [t0, t1] 秒里每次开关动作都记下来（写成 <out>.trace.csv），网页改看这一段，电路图显示哪些管子在导通。
 
-use ohmseek::cctl::CtlLib;
+use ohmseek::cctl::{num, CtlLib};
 use ohmseek::circuit::{parse_num, Circuit};
-use ohmseek::ctl::{run_controlled, Clock, Controller};
+use ohmseek::ctl::{run_traced, Clock, Controller};
 use ohmseek::html::Source;
 use ohmseek::sim::{from_ticks, to_ticks, Sim};
 use ohmseek::{lang, tr};
@@ -68,17 +69,6 @@ impl<'l> Periph<'l> {
         sim.schedule(self.hs, t0 + to_ticks(a + DEAD / 2.0), true);
         sim.schedule(self.hs, t0 + to_ticks(b - DEAD / 2.0), false);
         sim.schedule(self.ls, t0 + to_ticks(b + DEAD / 2.0), true);
-    }
-}
-
-/// CSV 里的数：float 变量按 f32 的最短写法，double 按 f64 的
-fn num(v: f64, f: Option<f32>) -> String {
-    let big = v != 0.0 && !(1e-4..1e9).contains(&v.abs());
-    match (f, big) {
-        (Some(x), false) => format!("{x}"),
-        (Some(x), true) => format!("{x:e}"),
-        (None, false) => format!("{v}"),
-        (None, true) => format!("{v:e}"),
     }
 }
 
@@ -154,36 +144,13 @@ fn simulate<'c>(c: &'c Circuit, lib: &CtlLib, tend: f64, win: Option<(f64, f64)>
     let probe = |n: &str| c.probe_index(n).ok_or_else(|| tr!("网表里没有探针 {n}", "no probe {n} in the netlist"));
     let mut ctl = Periph::new(lib, gate(&sim, "HS")?, gate(&sim, "LS")?, [probe(INPUTS[0])?, probe(INPUTS[1])?, probe(INPUTS[2])?]);
     let t0 = Instant::now();
-    let mut rows = None;
-    if let Some((a, b)) = win {
-        run_controlled(&mut sim, &mut ctl, to_ticks(a))?;
-        sim.rec = Some(vec![]);
-        run_controlled(&mut sim, &mut ctl, to_ticks(b))?;
-        rows = sim.rec.take();
-    }
-    run_controlled(&mut sim, &mut ctl, to_ticks(tend))?;
+    let rows = run_traced(&mut sim, &mut ctl, tend, win)?;
     Ok((ctl.csv, t0.elapsed().as_secs_f64(), sim, rows))
 }
 
 /// 编译载入控制代码：`file` 为 None 时用自带的 totem_pfc.c。返回（库，显示名，源码文本）
 fn load_ctl(c: &Circuit, file: Option<&str>, cc: Option<&str>) -> Result<(CtlLib, String, String), String> {
-    let (bytes, shown, dir) = match file {
-        Some(f) => {
-            let b = std::fs::read(f).map_err(|e| tr!("读 {f}：{e}", "cannot read {f}: {e}"))?;
-            let dir = std::path::Path::new(f).parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf());
-            (b, f.to_string(), dir)
-        }
-        None => (DEFAULT_C.as_bytes().to_vec(), "totem_pfc.c".to_string(), None),
-    };
-    // 已经占用的列名：采样输入，以及电路探针（开关细节的波形表里有它们）
-    let mut taken: Vec<&str> = INPUTS.to_vec();
-    taken.extend(c.probes.iter().map(|p| p.name.as_str()));
-    let lib = CtlLib::build(&bytes, &shown, dir.as_deref(), cc, &taken)?;
-    if !lib.warnings.is_empty() {
-        eprintln!("{}", tr!("C 编译器的警告（不影响运行）：\n{}", "C compiler warnings (the run continues):\n{}", lib.warnings));
-    }
-    let name = ohmseek::html::file_name(&shown);
-    Ok((lib, name, String::from_utf8_lossy(&bytes).into_owned()))
+    CtlLib::load(c, file, (DEFAULT_C.as_bytes(), "totem_pfc.c"), cc, 1)
 }
 
 /// 没给 --ctl 时查一下网表旁边的同名 .c：和自带的不同（换行符不算）就报错，不悄悄用自带的
@@ -211,17 +178,7 @@ fn run() -> Result<(), String> {
     };
     let tend = arg("--tend").map(|s| parse_num(&s)).transpose()?.unwrap_or(0.4);
     let out = arg("--out").unwrap_or_else(|| "pfc.csv".into());
-    let win = match args.iter().position(|a| a == "--trace") {
-        None => None,
-        Some(i) => {
-            let g = |k: usize| args.get(i + k).ok_or_else(|| tr!("--trace 要两个数：t0 t1", "--trace needs two numbers: t0 t1")).and_then(|s| parse_num(s));
-            let (a, b) = (g(1)?, g(2)?);
-            if !(0.0 <= a && a < b && b <= tend) {
-                return Err(tr!("--trace t0 t1 要 0 ≤ t0 < t1 ≤ tend", "--trace t0 t1 requires 0 <= t0 < t1 <= tend"));
-            }
-            Some((a, b))
-        }
-    };
+    let win = ohmseek::trace::window_arg(&args, tend)?;
     for k in ["--ctl", "--cc"] {
         if args.iter().any(|a| a == k) && arg(k).is_none() {
             return Err(tr!("{k} 后面要写文件", "{k} needs a file after it"));
@@ -246,12 +203,8 @@ fn run() -> Result<(), String> {
         };
         let name = path.as_deref().map_or("totem_pfc.cir".into(), ohmseek::html::file_name);
         // 看开关细节时波形表是逐次开关动作的，控制量另带窗口内的采样表（含窗口开始前的最后一拍）
-        let fs = lib.fs;
-        let samples = win.map_or(String::new(), |(a, b)| {
-            let inside = |l: &&str| l.split(',').next().and_then(|t| t.parse::<f64>().ok()).is_some_and(|t| t > a - 1.0 / fs && t <= b);
-            csv.lines().take(1).chain(csv.lines().skip(1).filter(inside)).flat_map(|l| [l, "\n"]).collect()
-        });
-        let vars: Vec<(String, String)> = lib.vars.iter().map(|v| (v.name.clone(), v.unit.clone())).collect();
+        let samples = win.map_or(String::new(), |(a, b)| ohmseek::trace::samples_in(&csv, a, b));
+        let vars = lib.var_units();
         let src = [
             Source { name: &ctl_name, text: &ctl_text, control: true, samples: &samples, vars: &vars },
             Source { name: &name, text: &net, control: false, samples: "", vars: &[] },

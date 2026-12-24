@@ -37,7 +37,7 @@ Choose the values I did not give, and tell me what you chose.
 
 Check what the assistant did: the schematic on the page is drawn from the netlist that was simulated, so look at it first.
 
-To build from source, install stable [Rust](https://www.rust-lang.org/) and run `cargo build --release`, then `cargo test --release`. The programs are written to `target/release/`. The tests also need a C compiler (gcc or cc), because the PFC example's control code is C.
+To build from source, install stable [Rust](https://www.rust-lang.org/) and run `cargo build --release`, then `cargo test --release`. The programs are written to `target/release/`. The tests also need a C compiler (gcc or cc), because the control code in the examples is C.
 
 ## Examples
 
@@ -45,28 +45,31 @@ To build from source, install stable [Rust](https://www.rust-lang.org/) and run 
 |---|---|---|
 | Synchronous buck | 12 V to about 4.8 V, 200 kHz, with dead time | `ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv --html buck.html` |
 | Half-bridge LLC | 400 V to 12 V / 240 W, 100 kHz, diode rectifier | `ohmseek examples/llc_400v12v.cir --pss --record 3 --out llc.csv --html llc.html` |
+| Closed-loop LLC | 400 V to 12 V, C code regulates by frequency: soft start, then a 10 A to 20 A load step at 12 ms | `ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --html llc_c.html` |
 | Totem-pole PFC | 230 Vac to 400 V / 1 kW, digital dual-loop control | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html` |
 | Totem-pole PFC, switching detail | Every switching event in a 100 µs window near the peak | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --trace 0.305 0.3051 --out pfc_sw.csv --html pfc_sw.html` |
 | Loop analysis | Buck plant and loop gain | see [docs/ac.md](docs/ac.md) |
 
 ### Control code in C
 
-The PFC control algorithm is C code: `examples/totem_pfc.c` plus the header `examples/ohmseek_ctl.h`, with comments in both languages. `totem_pfc` compiles and loads it on every run, so after editing this .c file you run the same command again; Ohmseek itself does not need rebuilding:
+Declare a gate as `GATE name ext` in the netlist, give a C file with `--ctl`, and that code drives the gate. It is compiled and loaded on every run, so after editing the .c file you run the same command again; Ohmseek itself does not need rebuilding:
 
 ```
-totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html
+ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --html llc_c.html
 ```
 
-- `--ctl` says which control file to use. Only a file named on the command line is compiled; a netlist cannot name one. With `--ctl builtin`, or without `--ctl`, the copy inside the program is used; if `--ctl` is missing and an edited .c file with the netlist's name sits next to it, the program stops and says so instead of ignoring your changes.
-- The interface currently drives one half bridge: three probes in, one duty cycle out. A buck or boost with a single half bridge works too ([AGENTS.md](AGENTS.md) has a buck example). Phase shift, LLC frequency control and several duty cycles are not supported yet; for now those circuits can only be simulated open loop with `ohmseek`.
+- Only a file named on the command line is compiled; a netlist cannot name one.
+- The C code names the signals it reads and the gates it drives, and sets the switching frequency and the on and off instants of every gate. That covers frequency control (LLC), duty control (buck, boost), phase-shifted full bridges and interleaved phases. [AGENTS.md](AGENTS.md) describes the interface and has a dual-loop buck example.
+- New values take effect together at the start of the next PWM period, like the shadow registers in a chip. All gates in a run share one frequency, and actions inside a period, such as a peak-current comparator, are not supported yet.
+- The totem-pole PFC example has its own program, `totem_pfc`; its C code uses version 1 of the interface, which fits that circuit only. There, `--ctl builtin` or no `--ctl` uses the copy inside the program; if `--ctl` is missing and an edited .c file with the netlist's name sits next to it, the program stops and says so.
 - The same C control code runs in the simulator and on a DSP: the algorithm part is C99 with 32-bit float only, no malloc, stdio, global time or OS, all state in one struct, and two entry points (init, and one call per control period). You still write the peripheral setup yourself (ADC sampling instant, PWM, dead time, interrupts), and execution time has to be measured on the real chip.
 - To see a variable on the page, add one line `OHMSEEK_FLOAT(variable, "name", "unit")` to the table at the end of the file. It becomes a selectable waveform and a CSV column (after the existing columns). The table is only compiled for simulation (`#ifdef OHMSEEK_SIM`) and takes no code on the DSP.
 - The Control button on the page shows the exact .c file used in the run, with the value of each marked variable at the selected time, plus the netlist; both are stored in the page, so keep that in mind before sharing it. Click an underlined variable name in the code to add or remove its waveform; click a waveform name to jump to the line that computes it. C variables change only at control instants and are drawn as steps.
-- If the code does not compile, the compiler's "file:line: error" messages are shown unchanged and the exit code is non-zero. Warnings are shown but do not stop the run. NaN, infinity or an out-of-range duty cycle from the C code stops the run with an error.
+- If the code does not compile, the compiler's "file:line: error" messages are shown unchanged and the exit code is non-zero. Warnings are shown but do not stop the run. NaN, infinity or an out-of-range frequency or duty cycle from the C code stops the run with an error.
 
 **C compiler**: the full archive bundles w64devkit (gcc), unpacked on first use to `%PUBLIC%\w64devkit-2.11` (about 750 MB, once; the path is ASCII-only because the compiler fails to link from a non-ASCII path). The lite archive has no compiler; install gcc yourself. Search order: `--cc path`, then the `OHMSEEK_CC` environment variable, then the bundled w64devkit, then `gcc` / `cc` on PATH. On Linux and macOS the system `cc` builds a .so (tested automatically on Linux, not yet on macOS).
 
-`totem_pfc` options: `[--tend T] [--trace T0 T1] [--ctl file.c|builtin] [--cc compiler] [--out file.csv] [--html file.html]`. `--trace T0 T1` also records every switching event in that window (gates, inductor current and so on); on the page the C variables line up with the real sampling instants.
+Options: `ohmseek <netlist> --ctl file.c --tend T [--trace T0 T1] [--cc compiler] [--out file.csv] [--html file.html]`; `totem_pfc` takes the same ones, plus `--ctl builtin`. `--trace T0 T1` also records every switching event in that window (gates, inductor current and so on); on the page the C variables line up with the real sampling instants.
 
 **Speed**: the totem-pole PFC example simulates 0.4 s (20 line cycles, 26,000 switching cycles) in about 1.0 to 1.7 s on an i7-12700H laptop, single-threaded; each run also spends about 0.5 s compiling the C control code.
 
@@ -90,7 +93,7 @@ The Ohmseek engine (`src/`, `viewer/` and so on) is released under [AGPL-3.0-onl
 - If you modify Ohmseek and distribute it, or let others use your modified version over a network, you must offer the source under AGPL-3.0-only.
 - To include Ohmseek in a closed-source product, contact us for a commercial license: <chenkenan@rkdianzi.com>.
 
-The example control code `examples/totem_pfc.c` and the header `examples/ohmseek_ctl.h` are released under the [MIT license](examples/LICENSE-MIT), separately from the engine: you may adapt them and put them in your own product firmware without publishing your firmware source, as long as you keep the copyright and license notice in the file headers.
+The example control code (`examples/totem_pfc.c`, `examples/llc_closed.c`) and the header `examples/ohmseek_ctl.h` are released under the [MIT license](examples/LICENSE-MIT), separately from the engine: you may adapt them and put them in your own product firmware without publishing your firmware source, as long as you keep the copyright and license notice in the file headers.
 
 The w64devkit compiler bundled in the full archive is third-party software distributed under its own licenses; see the `compiler/` folder in that archive.
 

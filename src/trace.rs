@@ -9,7 +9,7 @@
 //! 带控制器的程序（固件在环等）只想记一段时间窗：用 [`Window`]（`--trace t0 t1`）在 t0 打开仿真器记录、t1 取走，
 //! 结束时 [`write_files`] 写出 `<out>.trace.csv` + `<out>.trace.meta.json`。
 
-use crate::circuit::Circuit;
+use crate::circuit::{parse_num, Circuit};
 use crate::numfmt::push_sci;
 use crate::sim::{to_ticks, Row, Sim};
 use std::io::Write;
@@ -82,6 +82,25 @@ impl Window {
         }
         self.rows.take()
     }
+}
+
+/// 命令行的 `--trace t0 t1`（数值可带后缀），要 0 ≤ t0 < t1 ≤ tend；没有这个参数返回 None
+pub fn window_arg(args: &[String], tend: f64) -> Result<Option<(f64, f64)>, String> {
+    let Some(i) = args.iter().position(|a| a == "--trace") else { return Ok(None) };
+    let g = |k: usize| args.get(i + k).ok_or_else(|| tr!("--trace 要两个数：t0 t1", "--trace needs two numbers: t0 t1")).and_then(|s| parse_num(s));
+    let (a, b) = (g(1)?, g(2)?);
+    if !(0.0 <= a && a < b && b <= tend) {
+        return Err(tr!("--trace t0 t1 要 0 ≤ t0 < t1 ≤ tend", "--trace t0 t1 requires 0 <= t0 < t1 <= tend"));
+    }
+    Ok(Some((a, b)))
+}
+
+/// 每控制周期一行的 CSV 里落在窗口 [a, b] 的行，另加窗口开始前的最后一行（网页看开关细节时用）
+pub fn samples_in(csv: &str, a: f64, b: f64) -> String {
+    let t = |l: &str| l.split(',').next().and_then(|t| t.parse::<f64>().ok()).unwrap_or(f64::NAN);
+    let rows: Vec<&str> = csv.lines().skip(1).collect();
+    let i0 = rows.partition_point(|l| t(l) <= a).saturating_sub(1);
+    csv.lines().take(1).chain(rows[i0..].iter().copied().take_while(|l| t(l) <= b)).flat_map(|l| [l, "\n"]).collect()
 }
 
 /// 写 `<out 去掉 .csv>.trace.csv` 和 `.trace.meta.json`（`extra` 同 [`meta_json`]）。返回两个路径。
