@@ -38,6 +38,7 @@
 //! - 元件名（含 M 拆出的 `名字.ch` / `名字.d` / `名字.coss`）、门极名、`.probe` 名各自不能重名；
 //!   `.probe` 名也不能和自动探针 v(…)、i(…) 重名。
 //! - R ≠ 0。电容 `ic=` 只用于一端接地的电容；两端都不接地的写 `.ic v(节点)=…` 给两端节点电压。
+//! - 不接地的电压源只有一端写了初值时，另一端按 t = 0 的电源电压推出。
 //!
 //! 方程：未知量 z = [节点电压（不含地）; 支路电流（L、V、开关、二极管、变压器绕组）]，
 //! 写成 E·dz/dt = M·z + b。E 与开关状态无关（电容、电感），开关只改 M、b 的行。
@@ -807,6 +808,7 @@ impl Circuit {
             x0[nd + 2 + 2 * k] = 1.0; // cos(0) = 1
         }
         let mut vnode = vec![0.0; nn];
+        let mut given = vec![false; nn];                     // 网表写明了初值的节点
         // .ic 只接受 v(节点) 和 i(电感)：命名探针、其他支路电流以前只取线性组合第一项、丢系数（还可能把节点下标
         // 当状态下标用），现在一律报错
         for (k, v, ln) in &ics {
@@ -814,6 +816,7 @@ impl Circuit {
                 let i = if is_gnd(nm) { 0 } else { *nid.get(nm).ok_or_else(|| tr!("第 {ln} 行：.ic {k}：没有节点 {nm}", "line {ln}: .ic {k}: no node {nm}"))? };
                 if i > 0 {
                     vnode[i - 1] = *v;
+                    given[i - 1] = true;
                 }
             } else if let Some(nm) = k.strip_prefix("i(").and_then(|s| s.strip_suffix(')')) {
                 let bi = bs.iter().position(|b| b.kind == 'L' && b.name == nm)
@@ -829,8 +832,11 @@ impl Circuit {
             if b.kind == 'C' {
                 if let Some(v) = b.ic {
                     // 只给单端接地的电容用：另一端是地
-                    if b.b == 0 && b.a > 0 { vnode[b.a - 1] = v; }
-                    if b.a == 0 && b.b > 0 { vnode[b.b - 1] = -v; }
+                    let (i, v) = if b.b == 0 { (b.a, v) } else { (b.b, -v) };
+                    if i > 0 {
+                        vnode[i - 1] = v;
+                        given[i - 1] = true;
+                    }
                 }
             }
             if b.kind == 'L' {
@@ -838,6 +844,24 @@ impl Circuit {
                 if let (Some(kk), Some(v)) = (d_idx.iter().position(|&d| d == r), b.ic) {
                     if v != 0.0 { x0[kk] = v; }
                 }
+            }
+        }
+        // 浮地电压源只有一端写了初值：另一端按 t = 0 的电源电压推出来（源串源就一路推下去）。
+        // 不推的话没写的那端当 0，下面投影时差额被两端平分，写明的初值也跟着变。
+        loop {
+            let mut more = false;
+            for b in bs.iter().filter(|b| b.kind == 'V' && b.a > 0 && b.b > 0) {
+                let v = b.v + b.ac.map_or(0.0, |(amp, _, ph)| amp * ph.sin());
+                let (i, j) = (b.a - 1, b.b - 1);
+                if given[i] != given[j] {
+                    if given[j] { vnode[i] = vnode[j] + v } else { vnode[j] = vnode[i] - v }
+                    given[i] = true;
+                    given[j] = true;
+                    more = true;
+                }
+            }
+            if !more {
+                break;
             }
         }
         for (kk, &d) in d_idx.iter().enumerate() {
@@ -1314,6 +1338,18 @@ mod tests {
         // 单端接地照常
         let c = Circuit::parse("V V1 a 0 1\nR R1 a b 1k\nC C1 0 b 1u ic=5\n").unwrap();
         assert!((c.x0[0] + 5.0).abs() < 1e-12 || (c.x0[0] - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ic_carries_across_floating_source() {
+        // 电源串电容，只写电容 ic=：电容保持写明的值，相线 = 电容电压 + 电源在 t = 0 的电压；两只源串联也一路推过去
+        let net = "V VB b m 1 amp=100 f=50 ph=-120\nV V2 m x 5\nC Cs x 0 1u ic=3\nC Cb b 0 1n\nR R1 b 0 1k\n";
+        let c = Circuit::parse(net).unwrap();
+        let ms = c.mode(0).unwrap();
+        let v = |n: &str| ms.p.row_dot(c.probe_index(n).unwrap(), &c.x0);
+        let vb = 3.0 + 5.0 + 1.0 + 100.0 * (-120f64).to_radians().sin();
+        assert!((v("v(x)") - 3.0).abs() < 1e-9, "{}", v("v(x)"));
+        assert!((v("v(m)") - 8.0).abs() < 1e-9 && (v("v(b)") - vb).abs() < 1e-9);
     }
 
     #[test]

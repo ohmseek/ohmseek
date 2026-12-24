@@ -192,6 +192,10 @@ pub struct Sim<'c> {
     post_h: i64,
     /// 上一子步终点的 (开关组合, x, 二极管判据值, 判据变化率)，下一子步起点直接用
     dcache: Option<(u64, Vec<f64>, Vec<f64>, Vec<f64>)>,
+    /// 刚在电流过零处关断、又被 settle 翻回导通的二极管和时刻。插值到电流 = 0 的状态带着舍入误差 δi，
+    /// 关断后节点只剩泄放电阻 R 时，δi·R（2e-12 A × 50 kΩ = 1e-7 V）能超过关断侧容差、看成正偏。
+    /// 下一次再插值又回到同一个状态，原地打转；所以紧接着的那次关断不插值，让电流真的走到负值。
+    reopened: Option<(usize, i64)>,
     /// 排查用：OHMSEEK_NOEXC=1 关掉子步中间越界检查
     no_exc: bool,
     /// 「开通让路」的约束残差门槛（默认 YIELD_RESID）。复现修正前行为（LLC 稳态 vCo 偏 +616 ppm）
@@ -271,6 +275,7 @@ impl<'c> Sim<'c> {
             trace: std::env::var("OHMSEEK_TRACE").is_ok(),
             post_h: 0,
             dcache: None,
+            reopened: None,
             no_exc: std::env::var("OHMSEEK_NOEXC").is_ok(),
             yield_resid: yield_env.unwrap_or(YIELD_RESID),
             yield_rel: if yield_env.is_some() { 0.0 } else { YIELD_REL },
@@ -716,7 +721,9 @@ impl<'c> Sim<'c> {
         // 引发整流管来回让路。时间仍取整数刻度 lo+1，只差不到 1 个刻度。
         // 开通事件（电压过零）不插值：要停在越界一侧，否则和小 rd 并联沟道时开通电流算出来是负的舍入量，
         // 又被关掉，下一步再插值回同一点，原地打转。
-        if let Guard::Sw(_, true) = g {
+        // 这只管子刚刚这样关断、又被 settle 翻回导通的（见 reopened）也不插值，否则时间走、状态不走。
+        let again = |i: usize| self.reopened.is_some_and(|(j, tk)| i == j && (0..=4).contains(&(self.s.tk + lo + 1 - tk)));
+        if matches!(g, Guard::Sw(i, true) if !again(i)) {
             let glo = self.guard_val(bits, g, &xlo);
             let ghi = self.guard_val(bits, g, &xhi);
             let d = glo - ghi;
@@ -912,10 +919,11 @@ impl<'c> Sim<'c> {
                     self.stats.zero_crossings += 1;
                     self.record(3, k as i32);
                 }
-                Guard::Sw(i, _) => {
+                Guard::Sw(i, on) => {
                     self.record(1, -1);
                     self.s.bits ^= 1 << i;
                     self.settle()?;
+                    self.reopened = (on && self.s.bits >> i & 1 == 1).then_some((i, self.s.tk));
                     self.reset_signs()?;
                     self.stats.diode_events += 1;
                     self.record(2, -1);
@@ -1170,6 +1178,45 @@ R Rg2 neg 0 1g
         let c = Circuit::parse(net).unwrap();
         let mut s = Sim::new(&c, 4.790046417141e-06 / 4000.0).unwrap();
         s.run_until(1e-4).unwrap();
+        assert!(s.stats.diode_events > 0);
+    }
+
+    #[test]
+    fn turn_off_with_only_bleed_resistors_no_zeno() {
+        // 两相电源各串一颗电容，P 轨经双向开关在两相间切换。电流过零关断后 P 轨只剩 1 MΩ 泄放电阻，
+        // 插值状态的舍入误差乘上它就超过关断侧容差，被翻回导通；每次又插值回同一个状态，0.49 ms 处报芝诺。
+        let net = "V VA a a0 379
+C CA a0 0 1 ic=0
+V VB b b0 -94
+C CB b0 0 1 ic=0
+M QA1 p sa gate=A1 ron=65m vf=0.001 rd=1m
+M QA2 a sa gate=A2 ron=65m vf=0.001 rd=1m
+M QB1 p sb gate=B1 ron=65m vf=0.001 rd=1m
+M QB2 b sb gate=B2 ron=65m vf=0.001 rd=1m
+S SN a n gate=N ron=0.1
+L Lk p t 40u
+K T 1:1.1 h 0 t n
+V VP bp 0 299
+V VN bn 0 -299
+M QH bp h gate=H ron=3m vf=0.001 rd=1m
+M QL h bn gate=L ron=3m vf=0.001 rd=1m
+R R1 p 0 1meg
+R R2 n 0 1meg
+R R3 sa 0 1meg
+R R4 sb 0 1meg
+R R5 h 0 1meg
+.ic v(a0)=0 v(b0)=0 v(a)=379 v(b)=-94
+GATE A1 period=10u on=6.69u off=2.94u
+GATE A2 period=10u on=5.08u off=9.05u
+GATE B1 period=10u on=1.16u off=8.54u
+GATE B2 period=10u on=1.06u off=3.86u
+GATE N period=1 on=0 off=1
+GATE H period=10u on=0.1u off=4.9u
+GATE L period=10u on=5.1u off=9.9u
+";
+        let c = Circuit::parse(net).unwrap();
+        let mut s = Sim::new(&c, c.period.map_or(1e-7, |p| p / 400.0)).unwrap();
+        s.run_until(1e-3).unwrap();
         assert!(s.stats.diode_events > 0);
     }
 

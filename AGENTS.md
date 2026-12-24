@@ -70,7 +70,7 @@ One element per line. The first word is the type and the second is the name, so 
 | `GATE name ext` | Gate driven by C control code, see `--ctl` below |
 | `.probe name = expr` | Named signal: a sum of `[number*]signal` terms, for example `i(Lr) - i(Lm)`, `v(a,b)`, `0.5*v(c)`. No products of signals |
 | `.watch signal ...` | Insert exact samples where these signals cross zero |
-| `.ic v(node)=5 i(L1)=2` | Initial values: node voltages and inductor currents only |
+| `.ic v(node)=5 i(L1)=2` | Initial values: node voltages and inductor currents only. If only one end of an ungrounded voltage source has a value, the other end follows from the source voltage at t = 0 |
 | `.period 10u` | Period used by `--pss` (default: that of the first gate) |
 
 - Ground is `0` or `gnd`. Suffixes: `f p n u m k meg g`, any case. `m` is milli and `meg` is 1e6. Do not write units: `10u`, not `10uH`.
