@@ -1,0 +1,83 @@
+# 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
+at Va 2 26 v
+at Vb 10 26 v
+at Vc 18 26 v
+at La 25 8 h
+at Lb 25 13 h
+at Lc 25 18 h
+at Ra 30 23 v
+at Ca 30 28 v
+at Rb 35 23 v
+at Cb 35 28 v
+at Rc 40 23 v
+at Cc 40 28 v
+at Da1 47 4 -v
+at Da2 47 26 -v
+at Sa 52 8 h
+at Db1 59 4 -v
+at Db2 59 26 -v
+at Sb 64 13 h
+at Dc1 71 4 -v
+at Dc2 71 26 -v
+at Sc 76 18 h
+at Q1 85 1 h
+at Q2 85 30 -h
+at D1 90 11 -v
+at D2 90 26 -v
+at L1 96 1 h
+at L2 96 30 -h
+at Co 101 16 v
+at RL 107 16 v
+at Rg 64 25 v
+at Cp 80 11 v
+at Cn 80 26 v
+wire x 47,1 83,1
+wire x 47,2 47,1
+wire x 59,2 59,1
+wire x 71,2 71,1
+wire x 80,9 80,1
+wire y 47,30 83,30
+wire y 47,28 47,30
+wire y 59,28 59,30
+wire y 71,28 71,30
+wire y 80,28 80,30
+wire op 98,1 107,1
+wire op 101,14 101,1
+wire op 107,14 107,1
+wire on 98,30 107,30
+wire on 101,18 101,30
+wire on 107,18 107,30
+wire a0 2,24 2,8 23,8
+wire a 27,8 47,8
+wire a 30,8 30,21
+wire a1 30,25 30,26
+wire a 47,8 50,8
+wire a 47,6 47,8
+wire a 47,8 47,24
+wire z 54,8 54,21
+wire b0 10,24 10,13 23,13
+wire b 27,13 59,13
+wire b 35,13 35,21
+wire b1 35,25 35,26
+wire b 59,13 62,13
+wire b 59,6 59,13
+wire b 59,13 59,24
+wire z 66,13 66,21
+wire c0 18,24 18,18 23,18
+wire c 27,18 71,18
+wire c 40,18 40,21
+wire c1 40,25 40,26
+wire c 71,18 74,18
+wire c 71,6 71,18
+wire c 71,18 71,24
+wire z 78,18 78,21
+wire z 54,21 90,21
+wire z 64,21 64,23
+wire z 80,13 80,21
+wire z 80,21 80,24
+wire z 90,13 90,21
+wire z 90,21 90,24
+wire s1 87,1 94,1
+wire s1 90,1 90,9
+wire s2 87,30 94,30
+wire s2 90,28 90,30

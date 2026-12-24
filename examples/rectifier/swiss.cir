@@ -1,0 +1,49 @@
+* Swiss 整流器 400 Vac → 400 V / 7.5 kW，50 kHz，降压型三相功率因数校正，开环
+* Swiss rectifier, 400 Vac to 400 V / 7.5 kW, 50 kHz, buck-type three-phase power factor correction, open loop
+*
+* 跑法 / run: ohmseek examples/rectifier/swiss.cir --ctl examples/rectifier/swiss.c --tend 0.1 --trace 0.085 0.08505 --out swiss.csv --html swiss.html
+
+V  Va   a0 0 0 amp=326.6 f=50 ph=0
+L  La   a0 a   80u
+R  Ra   a a1  200m
+C  Ca   a1 0  10u
+V  Vb   b0 0 0 amp=326.6 f=50 ph=-120
+L  Lb   b0 b   80u
+R  Rb   b b1  200m
+C  Cb   b1 0  10u
+V  Vc   c0 0 0 amp=326.6 f=50 ph=120
+L  Lc   c0 c   80u
+R  Rc   c c1  200m
+C  Cc   c1 0  10u
+GATE TP ext
+GATE TN ext
+GATE GA ext
+GATE GB ext
+GATE GC ext
+D  Da1  a x    vf=0.8 ron=10m
+D  Da2  y a    vf=0.8 ron=10m
+S  Sa   a z    gate=GA ron=20m
+D  Db1  b x    vf=0.8 ron=10m
+D  Db2  y b    vf=0.8 ron=10m
+S  Sb   b z    gate=GB ron=20m
+D  Dc1  c x    vf=0.8 ron=10m
+D  Dc2  y c    vf=0.8 ron=10m
+S  Sc   c z    gate=GC ron=20m
+M  Q1   x s1   gate=TP ron=20m vf=0.8 rd=10m coss=200p
+D  D1   z s1   vf=0.9 ron=10m
+M  Q2   s2 y   gate=TN ron=20m vf=0.8 rd=10m coss=200p
+D  D2   s2 z   vf=0.9 ron=10m
+L  L1   s1 op  300u
+L  L2   on s2  300u
+C  Co   op on  100u
+R  RL   op on  21.33
+R  Rg   z 0    1meg
+C  Cp   x z    10n
+C  Cn   z y    10n
+.probe ea = v(a0)
+.probe eb = v(b0)
+.probe ia = i(La)
+.probe ib = i(Lb)
+.probe ic = i(Lc)
+.probe iL = i(L1)
+.probe Vo = v(op,on)

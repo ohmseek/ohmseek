@@ -1,0 +1,41 @@
+* 三相矩阵变换器 400 Vac / 50 Hz → 相电压峰值 150 V / 30 Hz，20 kHz：九只双向开关，没有直流母线
+* Three-phase matrix converter, 400 Vac / 50 Hz to 150 V peak per phase / 30 Hz, 20 kHz: nine bidirectional switches, no dc link
+*
+* 跑法 / run: ohmseek examples/inverter/matrix_converter.cir --ctl examples/inverter/matrix_converter.c --tend 0.15 --trace 0.1 0.1001 --out matrix_converter.csv --html matrix_converter.html
+
+V  Va   a 0 0 amp=326.6 f=50 ph=0
+V  Vb   b 0 0 amp=326.6 f=50 ph=-120
+V  Vc   c 0 0 amp=326.6 f=50 ph=120
+GATE GAU ext
+GATE GBU ext
+GATE GCU ext
+GATE GAV ext
+GATE GBV ext
+GATE GCV ext
+GATE GAW ext
+GATE GBW ext
+GATE GCW ext
+S  Sau  a u  gate=GAU ron=20m
+S  Sbu  b u  gate=GBU ron=20m
+S  Scu  c u  gate=GCU ron=20m
+S  Sav  a v  gate=GAV ron=20m
+S  Sbv  b v  gate=GBV ron=20m
+S  Scv  c v  gate=GCV ron=20m
+S  Saw  a w  gate=GAW ron=20m
+S  Sbw  b w  gate=GBW ron=20m
+S  Scw  c w  gate=GCW ron=20m
+L  Lu   u u1 5m
+R  Ru   u1 nn 10
+R  Rgu  u 0 1meg
+L  Lv   v v1 5m
+R  Rv   v1 nn 10
+R  Rgv  v 0 1meg
+L  Lw   w w1 5m
+R  Rw   w1 nn 10
+R  Rgw  w 0 1meg
+.probe ea = v(a)
+.probe eb = v(b)
+.probe Vuv = v(u,v)
+.probe iu = i(Lu)
+.probe iv = i(Lv)
+.probe iw = i(Lw)

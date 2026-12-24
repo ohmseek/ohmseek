@@ -1,0 +1,20 @@
+* 集成磁 Cuk 变换器 24 V → -12 V / 3 A，100 kHz：两只电感绕在同一磁芯上、匝数相同，纹波全落到输入侧，输出电流几乎没有纹波
+* Cuk converter with integrated magnetics, 24 V to -12 V / 3 A, 100 kHz: both inductors share one core with equal turns, which moves the ripple to the input and leaves almost none in the output current
+*
+* 跑法 / run: ohmseek examples/dcdc/cuk_coupled.cir --pss --out cuk_coupled.csv --html cuk_coupled.html
+
+V  Vin  vin 0 24
+GATE G  period=10u on=0 off=3.333u
+L  Lm   vin sw 100u
+K  T    1:1    vin sw  vo e
+L  Ls   e d    10u
+M  Q1   sw 0   gate=G ron=10m vf=0.8 rd=10m
+C  C1   sw d   47u
+D  D1   d 0    vf=0.5 ron=10m
+C  Co   vo 0   100u
+R  RL   vo 0   4
+.probe iLm = i(Lm)
+.probe io  = i(Ls)
+.probe Vo  = v(vo)
+.probe VC1 = v(sw,d)
+.period 10u

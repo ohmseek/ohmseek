@@ -1,0 +1,37 @@
+* 三相 Z 源逆变器 400 V → 相电压峰值 240 V，10 kHz：桥臂直通 15 %，把母线从 400 V 升到 571 V
+* Three-phase Z-source inverter, 400 V to 240 V peak per phase, 10 kHz: 15 % shoot-through boosts the link from 400 V to 571 V
+*
+* 跑法 / run: ohmseek examples/inverter/z_source.cir --ctl examples/inverter/z_source.c --tend 0.2 --trace 0.185 0.1852 --out z_source.csv --html z_source.html
+
+V  Vin  vin 0 400
+D  D1   vin p  vf=0.9 ron=10m
+L  L1   p dp   1m
+L  L2   dn 0   1m
+C  C1   p dn   500u
+C  C2   dp 0   500u
+GATE AH ext
+GATE AL ext
+GATE BH ext
+GATE BL ext
+GATE CH ext
+GATE CL ext
+M  QA1  dp a   gate=AH ron=10m vf=0.8 rd=10m coss=300p
+M  QA2  a dn   gate=AL ron=10m vf=0.8 rd=10m coss=300p
+M  QB1  dp b   gate=BH ron=10m vf=0.8 rd=10m coss=300p
+M  QB2  b dn   gate=BL ron=10m vf=0.8 rd=10m coss=300p
+M  QC1  dp c   gate=CH ron=10m vf=0.8 rd=10m coss=300p
+M  QC2  c dn   gate=CL ron=10m vf=0.8 rd=10m coss=300p
+L  LA   a a1  5m
+R  RA   a1 nn 10
+L  LB   b b1  5m
+R  RB   b1 nn 10
+L  LC   c c1  5m
+R  RC   c1 nn 10
+.probe Vin = v(vin)
+.probe VC = v(dp)
+.probe Vlink = v(dp,dn)
+.probe iL = i(L1)
+.probe ia = i(LA)
+.probe ib = i(LB)
+.probe ic = i(LC)
+.ic v(dp)=485 v(p)=400 v(dn)=-85 i(L1)=20 i(L2)=20

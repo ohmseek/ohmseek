@@ -74,6 +74,16 @@ const CASES: &[(&str, &str, &str, &str, f64, f64, f64)] = &[
     ("dcdc/led_driver", "--ctl examples/dcdc/led_driver.c --tend 6m", "iL", "avg", 0.35, 0.01, 0.005), // Iref
     ("dcdc/led_driver", "--ctl examples/dcdc/led_driver.c --tend 6m", "Vo", "avg", 32.7, 0.003, 0.005), // Vled + Iref*Rled
     ("rectifier/precharge", "--tend 0.4", "Ipre", "max", 6.8836665248830275, 0.005, 0.0), // (Vpk - 2*Vf)/R
+    ("dcdc/cuk_coupled", "--pss", "Vo", "avg", -11.5, 0.02, 0.0), // -(Vin*D/(1-D) - Vf)
+    ("dcdc/cuk_coupled", "--pss", "iLm", "pp", 0.8, 0.03, 0.0), // Vin*D*T/Lm
+    ("dcdc/cuk_coupled", "--pss", "VC1", "avg", 35.5, 0.02, 0.0), // Vin - Vo
+    ("inverter/z_source", "--ctl examples/inverter/z_source.c --tend 0.2 --trace 0.185 0.1852", "VC", "avg", 485.7142857142857, 0.01, 0.14), // Vin*(1-D0)/(1-2*D0)
+    ("inverter/z_source", "--ctl examples/inverter/z_source.c --tend 0.2 --trace 0.185 0.1852", "ia", "rms", 16.6509079547242, 0.015, 0.14), // Vph/|R + jwL|
+    ("inverter/matrix_converter", "--ctl examples/inverter/matrix_converter.c --tend 0.15 --trace 0.1 0.1001", "iu", "rms", 10.538913475468625, 0.015, 0.05), // Vph/|R + jwL|
+    ("inverter/matrix_converter", "--ctl examples/inverter/matrix_converter.c --tend 0.15 --trace 0.1 0.1001", "iw", "rms", 10.538913475468625, 0.015, 0.05), // Vph/|R + jwL|
+    ("rectifier/swiss", "--ctl examples/rectifier/swiss.c --tend 0.1 --trace 0.085 0.08505", "Vo", "avg", 395.4, 0.01, 0.06), // Vo - drops
+    ("rectifier/swiss", "--ctl examples/rectifier/swiss.c --tend 0.1 --trace 0.085 0.08505", "ea:ia", "pf", 1.0, 0.01, 0.06), // 1
+    ("rectifier/swiss", "--ctl examples/rectifier/swiss.c --tend 0.1 --trace 0.085 0.08505", "ia", "rms", 10.827014315600133, 0.02, 0.06), // P/(3*Vph)
 ];
 
 /// CSV 里两列：（t_s，name）
