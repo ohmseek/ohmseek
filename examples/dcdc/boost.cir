@@ -1,0 +1,17 @@
+* Boost 升压 12 V → 24 V / 1 A，200 kHz，占空比 50 %，连续导通
+* Boost converter, 12 V to 24 V / 1 A, 200 kHz, 50 % duty, continuous conduction
+*
+* 跑法 / run: ohmseek examples/dcdc/boost.cir --pss --record 3 --out boost.csv --html boost.html
+
+V  Vin  vin 0 12
+GATE G  period=5u on=0 off=2.5u
+L  L1   vin sw 22u
+M  Q1   sw 0   gate=G ron=10m vf=0.8 rd=10m
+D  D1   sw vo  vf=0.5 ron=10m
+C  Co   vo 0   47u
+R  RL   vo 0   24
+.probe iL = i(L1)
+.probe Vsw = v(sw)
+.probe Vo = v(vo)
+.ic v(vo)=24
+.period 5u

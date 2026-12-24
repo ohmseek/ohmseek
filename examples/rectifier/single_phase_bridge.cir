@@ -1,0 +1,20 @@
+* 单相二极管整流桥 230 Vac，LC 滤波，约 205 V / 10 A（电感够大，直流电流连续）
+* Single-phase diode bridge, 230 Vac, LC filter, about 205 V / 10 A (large inductor, continuous dc current)
+*
+* 跑法 / run: ohmseek examples/rectifier/single_phase_bridge.cir --tend 1 --from 0.96 --out single_phase_bridge.csv --html single_phase_bridge.html
+
+V  Vac  l n 0 amp=325.27 f=50
+D  D1   l p    vf=0.8 ron=10m
+D  D2   0 l    vf=0.8 ron=10m
+D  D3   n p    vf=0.8 ron=10m
+D  D4   0 n    vf=0.8 ron=10m
+C  Cy   n 0    1n
+L  L1   p vo   50m
+C  Co   vo 0   470u
+R  RL   vo 0   20
+.probe Vac = v(l,n)
+.probe iac = i(Vac)
+.probe Vrect = v(p)
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.ic v(vo)=205 i(L1)=10

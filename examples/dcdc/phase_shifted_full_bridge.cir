@@ -1,0 +1,28 @@
+* 移相全桥 400 V → 48 V / 20 A，100 kHz，中心抽头整流；能看到漏感造成的占空比丢失
+* Phase-shifted full bridge, 400 V to 48 V / 20 A, 100 kHz, centre-tapped rectifier; shows the duty-cycle loss caused by leakage inductance
+*
+* 跑法 / run: ohmseek examples/dcdc/phase_shifted_full_bridge.cir --pss --record 3 --out phase_shifted_full_bridge.csv --html phase_shifted_full_bridge.html
+
+V  Vin  vin 0 400
+GATE GA period=10u on=0.1u off=5u
+GATE GB period=10u on=5.1u off=10u
+GATE GC period=10u on=3.85u off=8.75u
+GATE GD period=10u on=8.85u off=3.75u
+M  Q1   vin a  gate=GA ron=50m vf=0.8 rd=20m coss=200p
+M  Q2   a 0    gate=GB ron=50m vf=0.8 rd=20m coss=200p
+M  Q3   vin b  gate=GC ron=50m vf=0.8 rd=20m coss=200p
+M  Q4   b 0    gate=GD ron=50m vf=0.8 rd=20m coss=200p
+L  Lk   a p    10u
+K  T    6:1:1  p b  s1 0  0 s2
+D  D1   s1 x   vf=0.5 ron=2m
+D  D2   s2 x   vf=0.5 ron=2m
+L  L1   x vo   22u
+C  Co   vo 0   470u
+R  RL   vo 0   2.4
+.probe iLk = i(Lk)
+.probe Vab = v(a,b)
+.probe Vrect = v(x)
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.ic v(vo)=48
+.period 10u

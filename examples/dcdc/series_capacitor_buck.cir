@@ -1,0 +1,25 @@
+* 串联电容两相 Buck 48 V → 4.8 V / 20 A，500 kHz：串联电容分掉一半输入电压，两相自动均流
+* Two-phase series-capacitor buck, 48 V to 4.8 V / 20 A, 500 kHz: the series capacitor takes half the input voltage and the two phases share current by themselves
+*
+* 跑法 / run: ohmseek examples/dcdc/series_capacitor_buck.cir --pss --record 3 --out series_capacitor_buck.csv --html series_capacitor_buck.html
+
+V  Vin  vin 0 48
+GATE H1 period=2u on=0.02u off=0.42u
+GATE L1 period=2u on=0.44u off=2u
+GATE H2 period=2u on=1.02u off=1.42u
+GATE L2 period=2u on=1.44u off=1u
+M  Q1   vin x  gate=H1 ron=5m vf=0.7 rd=2m
+C  Cs   x sw1  10u
+M  Q2   sw1 0  gate=L1 ron=2m vf=0.7 rd=2m
+M  Q3   x sw2  gate=H2 ron=5m vf=0.7 rd=2m
+M  Q4   sw2 0  gate=L2 ron=2m vf=0.7 rd=2m
+L  LO1  sw1 vo 1u
+L  LO2  sw2 vo 1u
+C  Co   vo 0   200u
+R  RL   vo 0   0.24
+.probe iL1 = i(LO1)
+.probe iL2 = i(LO2)
+.probe Vcs = v(x,sw1)
+.probe Vo = v(vo)
+.ic v(vo)=4.8
+.period 2u

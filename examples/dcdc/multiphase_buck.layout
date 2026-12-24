@@ -1,0 +1,45 @@
+# 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
+at Vin 2 9 v
+at QH1 8 4 v
+at QL1 8 14 v
+at LO1 13 9 h
+at QH2 18 4 v
+at QL2 18 14 v
+at LO2 23 9 h
+at QH3 28 4 v
+at QL3 28 14 v
+at LO3 33 9 h
+at QH4 38 4 v
+at QL4 38 14 v
+at LO4 43 9 h
+at Co 50 21 v
+at RL 55 21 v
+wire vin 2,2 38,2
+wire vin 2,7 2,2
+wire sw1 8,9 11,9
+wire sw1 8,6 8,9
+wire sw1 8,12 8,9
+wire sw2 18,9 21,9
+wire sw2 18,6 18,9
+wire sw2 18,12 18,9
+wire sw3 28,9 31,9
+wire sw3 28,6 28,9
+wire sw3 28,12 28,9
+wire sw4 38,9 41,9
+wire sw4 38,6 38,9
+wire sw4 38,12 38,9
+wire vo 15,18 55,18
+wire vo 15,9 15,18
+wire vo 25,9 25,18
+wire vo 35,9 35,18
+wire vo 45,9 45,18
+wire vo 50,19 50,18
+wire vo 55,19 55,18
+wire 0 2,24 55,24
+wire 0 2,11 2,24
+wire 0 8,16 8,24
+wire 0 18,16 18,24
+wire 0 28,16 28,24
+wire 0 38,16 38,24
+wire 0 50,23 50,24
+wire 0 55,23 55,24

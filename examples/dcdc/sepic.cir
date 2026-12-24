@@ -1,0 +1,20 @@
+* SEPIC 12 V → 12 V / 1 A，200 kHz：输出不反极性，可升可降
+* SEPIC, 12 V to 12 V / 1 A, 200 kHz: non-inverting, steps up or down
+*
+* 跑法 / run: ohmseek examples/dcdc/sepic.cir --pss --record 3 --out sepic.csv --html sepic.html
+
+V  Vin  vin 0 12
+GATE G  period=5u on=0 off=2.5u
+L  L1   vin sw 47u
+M  Q1   sw 0   gate=G ron=10m vf=0.8 rd=10m
+C  C1   sw b   10u
+L  L2   b 0    47u
+D  D1   b vo   vf=0.5 ron=10m
+C  Co   vo 0   100u
+R  RL   vo 0   12
+.probe iL1 = i(L1)
+.probe iL2 = i(L2)
+.probe VC1 = v(sw,b)
+.probe Vo = v(vo)
+.ic v(vo)=12
+.period 5u

@@ -1,0 +1,19 @@
+* Watkins-Johnson 变换器 24 V → 12 V / 2 A，100 kHz：耦合电感在关断时把能量送回输入；占空比低于 50 % 时输出反极性
+* Watkins-Johnson converter, 24 V to 12 V / 2 A, 100 kHz: the coupled inductor returns energy to the input while the switch is off; below 50 % duty the output polarity reverses
+*
+* 跑法 / run: ohmseek examples/dcdc/watkins_johnson.cir --pss --record 3 --out watkins_johnson.csv --html watkins_johnson.html
+
+V  Vin  vin 0 24
+GATE G  period=9u on=0 off=6u
+M  Q1   vin a  gate=G ron=10m vf=0.8 rd=10m
+L  Lm   a vo   47u
+K  T    1:1    a vo  0 e
+D  D1   e vin  vf=0.5 ron=10m
+C  Co   vo 0   220u
+R  RL   vo 0   6
+.probe iLm = i(Lm)
+.probe iQ = i(Q1.ch)
+.probe iD = i(D1)
+.probe Vo = v(vo)
+.ic v(vo)=12
+.period 9u

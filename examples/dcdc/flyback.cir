@@ -1,0 +1,19 @@
+* 反激 48 V → 12 V / 2 A，100 kHz，匝比 4:1，占空比 50 %（没有算漏感）
+* Flyback, 48 V to 12 V / 2 A, 100 kHz, turns ratio 4:1, 50 % duty (no leakage inductance)
+*
+* 跑法 / run: ohmseek examples/dcdc/flyback.cir --pss --record 3 --out flyback.csv --html flyback.html
+
+V  Vin  vin 0 48
+GATE G  period=10u on=0 off=5u
+L  Lm   vin sw 200u
+K  T    4:1    vin sw  0 s
+M  Q1   sw 0   gate=G ron=50m vf=0.8 rd=10m
+D  D1   s vo   vf=0.5 ron=10m
+C  Co   vo 0   220u
+R  RL   vo 0   6
+.probe iLm = i(Lm)
+.probe Vds = v(sw)
+.probe iD = i(D1)
+.probe Vo = v(vo)
+.ic v(vo)=12
+.period 10u

@@ -1,0 +1,20 @@
+* Cuk 变换器 12 V → -18 V / 1 A，200 kHz，占空比 60 %：输入和输出电流都连续
+* Cuk converter, 12 V to -18 V / 1 A, 200 kHz, 60 % duty; both input and output currents are continuous
+*
+* 跑法 / run: ohmseek examples/dcdc/cuk.cir --pss --record 3 --out cuk.csv --html cuk.html
+
+V  Vin  vin 0 12
+GATE G  period=5u on=0 off=3u
+L  L1   vin sw 47u
+M  Q1   sw 0   gate=G ron=10m vf=0.8 rd=10m
+C  C1   sw b   10u
+D  D1   b 0    vf=0.5 ron=10m
+L  L2   b vo   47u
+C  Co   vo 0   22u
+R  RL   vo 0   18
+.probe iL1 = i(L1)
+.probe iL2 = i(L2)
+.probe VC1 = v(sw,b)
+.probe Vo = v(vo)
+.ic v(vo)=-18
+.period 5u

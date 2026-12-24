@@ -1,0 +1,24 @@
+* 飞跨电容三电平 Buck 400 V → 160 V / 10 A，每管 100 kHz：每只管子只承受一半母线电压，电感看到 200 kHz
+* Three-level flying-capacitor buck, 400 V to 160 V / 10 A, 100 kHz per switch: each switch blocks half the bus and the inductor sees 200 kHz
+*
+* 跑法 / run: ohmseek examples/dcdc/three_level_buck.cir --pss --record 3 --out three_level_buck.csv --html three_level_buck.html
+
+V  Vin  vin 0 400
+GATE G1 period=10u on=0.1u off=4.1u
+GATE G4 period=10u on=4.2u off=10u
+GATE G2 period=10u on=5.1u off=9.1u
+GATE G3 period=10u on=9.2u off=5u
+M  Q1   vin a  gate=G1 ron=20m vf=0.8 rd=10m
+M  Q2   a sw   gate=G2 ron=20m vf=0.8 rd=10m
+M  Q3   sw b   gate=G3 ron=20m vf=0.8 rd=10m
+M  Q4   b 0    gate=G4 ron=20m vf=0.8 rd=10m
+C  Cf   a b    10u
+L  L1   sw vo  47u
+C  Co   vo 0   10u
+R  RL   vo 0   16
+.probe iL = i(L1)
+.probe Vsw = v(sw)
+.probe Vcf = v(a,b)
+.probe Vo = v(vo)
+.ic v(vo)=160 v(a)=300 v(b)=100
+.period 10u

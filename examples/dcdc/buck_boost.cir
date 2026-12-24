@@ -1,0 +1,17 @@
+* 反极性 Buck-Boost 12 V → -12 V / 1 A，200 kHz
+* Inverting buck-boost, 12 V to -12 V / 1 A, 200 kHz
+*
+* 跑法 / run: ohmseek examples/dcdc/buck_boost.cir --pss --record 3 --out buck_boost.csv --html buck_boost.html
+
+V  Vin  vin 0 12
+GATE G  period=5u on=0 off=2.5u
+M  Q1   vin sw gate=G ron=10m vf=0.8 rd=10m
+L  L1   sw 0   22u
+D  D1   vo sw  vf=0.5 ron=10m
+C  Co   vo 0   100u
+R  RL   vo 0   12
+.probe iL = i(L1)
+.probe Vsw = v(sw)
+.probe Vo = v(vo)
+.ic v(vo)=-12
+.period 5u

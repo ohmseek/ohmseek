@@ -1,0 +1,25 @@
+* 三相二极管整流桥 400 Vac，直流侧电感，约 535 V / 27 A；能看到进线电感造成的换相重叠
+* Three-phase diode bridge, 400 Vac, dc-side inductor, about 535 V / 27 A; shows the commutation overlap caused by line inductance
+*
+* 跑法 / run: ohmseek examples/rectifier/three_phase_bridge.cir --tend 0.2 --from 0.16 --out three_phase_bridge.csv --html three_phase_bridge.html
+
+V  Va   a0 0 0 amp=326.6 f=50 ph=0
+V  Vb   b0 0 0 amp=326.6 f=50 ph=-120
+V  Vc   c0 0 0 amp=326.6 f=50 ph=120
+L  La   a0 a   0.5m
+L  Lb   b0 b   0.5m
+L  Lc   c0 c   0.5m
+D  D1   a p    vf=0.8 ron=10m
+D  D4   m a    vf=0.8 ron=10m
+D  D3   b p    vf=0.8 ron=10m
+D  D6   m b    vf=0.8 ron=10m
+D  D5   c p    vf=0.8 ron=10m
+D  D2   m c    vf=0.8 ron=10m
+L  Ldc  p q    10m
+R  RL   q m    20
+R  Rg   m 0    1meg
+.probe ia = i(La)
+.probe ib = i(Lb)
+.probe ic = i(Lc)
+.probe Vrect = v(p,m)
+.probe Idc = i(Ldc)

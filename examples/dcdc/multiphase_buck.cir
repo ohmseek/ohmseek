@@ -1,0 +1,36 @@
+* 四相交错同步 Buck 12 V → 1.75 V / 78 A，每相 500 kHz、相差 90°：各相纹波错开，输出电流纹波小很多
+* Four-phase interleaved synchronous buck, 12 V to 1.75 V / 78 A, 500 kHz per phase, 90 degrees apart: the phase ripples largely cancel at the output
+*
+* 跑法 / run: ohmseek examples/dcdc/multiphase_buck.cir --pss --record 3 --out multiphase_buck.csv --html multiphase_buck.html
+
+V  Vin  vin 0 12
+GATE H1 period=2u on=0.02u off=0.32u
+GATE L1 period=2u on=0.34u off=2u
+M  QH1  vin sw1 gate=H1 ron=3m vf=0.7 rd=1m single=1
+M  QL1  sw1 0   gate=L1 ron=1m vf=0.7 rd=1m single=1
+L  LO1  sw1 vo  220n
+GATE H2 period=2u on=0.52u off=0.82u
+GATE L2 period=2u on=0.84u off=0.5u
+M  QH2  vin sw2 gate=H2 ron=3m vf=0.7 rd=1m single=1
+M  QL2  sw2 0   gate=L2 ron=1m vf=0.7 rd=1m single=1
+L  LO2  sw2 vo  220n
+GATE H3 period=2u on=1.02u off=1.32u
+GATE L3 period=2u on=1.34u off=1u
+M  QH3  vin sw3 gate=H3 ron=3m vf=0.7 rd=1m single=1
+M  QL3  sw3 0   gate=L3 ron=1m vf=0.7 rd=1m single=1
+L  LO3  sw3 vo  220n
+GATE H4 period=2u on=1.52u off=1.82u
+GATE L4 period=2u on=1.84u off=1.5u
+M  QH4  vin sw4 gate=H4 ron=3m vf=0.7 rd=1m single=1
+M  QL4  sw4 0   gate=L4 ron=1m vf=0.7 rd=1m single=1
+L  LO4  sw4 vo  220n
+C  Co   vo 0   470u
+R  RL   vo 0   22.5m
+.probe iL1 = i(LO1)
+.probe iL2 = i(LO2)
+.probe iL3 = i(LO3)
+.probe iL4 = i(LO4)
+.probe iSum = i(LO1) + i(LO2) + i(LO3) + i(LO4)
+.probe Vo = v(vo)
+.ic v(vo)=1.75
+.period 2u

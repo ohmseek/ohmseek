@@ -1,0 +1,26 @@
+* 全桥串联谐振 200 V → 24 V / 12.8 A，40 kHz（低于谐振频率的一半）
+* Full-bridge series resonant converter, 200 V to 24 V / 12.8 A, 40 kHz (below half the resonant frequency)
+*
+* 跑法 / run: ohmseek examples/dcdc/slr_full_bridge.cir --pss --record 3 --out slr_full_bridge.csv --html slr_full_bridge.html
+
+V  Vg   vin 0 200
+GATE GA period=25u on=0 off=7u
+GATE GB period=25u on=12.5u off=19.5u
+M  Q1   vin a  gate=GA ron=50m vf=0.7 rd=20m coss=100p
+M  Q2   a 0    gate=GB ron=50m vf=0.7 rd=20m coss=100p
+M  Q3   vin b  gate=GB ron=50m vf=0.7 rd=20m coss=100p
+M  Q4   b 0    gate=GA ron=50m vf=0.7 rd=20m coss=100p
+L  Lr   a x    50u
+C  Cr   x y    50n
+L  Lm   y b    10m
+K  T    4:1:1  y b  s1 0  0 s2
+D  D1   s1 vo  vf=0.5
+D  D2   s2 vo  vf=0.5
+C  Co   vo 0   470u
+R  RL   vo 0   1.875
+.probe iLr = i(Lr)
+.probe vCr = v(x,y)
+.probe Io = i(RL)
+.probe Vo = v(vo)
+.ic v(vo)=24
+.period 25u

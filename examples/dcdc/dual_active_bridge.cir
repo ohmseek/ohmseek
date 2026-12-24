@@ -1,0 +1,29 @@
+* 双有源桥（DAB）400 V → 48 V / 1 kW，100 kHz，单移相：两个桥错开 1.25 µs，功率从超前的一侧流向滞后的一侧
+* Dual active bridge, 400 V to 48 V / 1 kW, 100 kHz, single phase shift: the bridges are 1.25 us apart and power flows from the leading side to the lagging side
+*
+* 跑法 / run: ohmseek examples/dcdc/dual_active_bridge.cir --pss --record 3 --out dual_active_bridge.csv --html dual_active_bridge.html
+
+V  Vin  vin 0 400
+GATE GA period=10u on=0.1u off=5u
+GATE GB period=10u on=5.1u off=10u
+GATE GC period=10u on=1.35u off=6.25u
+GATE GD period=10u on=6.35u off=1.25u
+M  Q1   vin a  gate=GA ron=50m vf=0.8 rd=20m coss=200p
+M  Q2   a 0    gate=GB ron=50m vf=0.8 rd=20m coss=200p
+M  Q3   vin b  gate=GB ron=50m vf=0.8 rd=20m coss=200p
+M  Q4   b 0    gate=GA ron=50m vf=0.8 rd=20m coss=200p
+L  Lk   a x    144u
+K  T    8:1    x b  c d
+M  Q5   vo c   gate=GC ron=1m vf=0.8 rd=1m coss=1n
+M  Q6   c 0    gate=GD ron=1m vf=0.8 rd=1m coss=1n
+M  Q7   vo d   gate=GD ron=1m vf=0.8 rd=1m coss=1n
+M  Q8   d 0    gate=GC ron=1m vf=0.8 rd=1m coss=1n
+C  Co   vo 0   470u
+R  RL   vo 0   2.304
+.probe iLk = i(Lk)
+.probe Vpri = v(a,b)
+.probe Vsec = v(c,d)
+.probe Io = i(RL)
+.probe Vo = v(vo)
+.ic v(vo)=48
+.period 10u

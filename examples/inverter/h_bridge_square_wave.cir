@@ -1,0 +1,17 @@
+* 单相 H 桥方波逆变 48 V，1 kHz，带阻感负载：电流按指数上升和下降
+* Single-phase H-bridge, square-wave output, 48 V, 1 kHz, resistive-inductive load: the current rises and falls exponentially
+*
+* 跑法 / run: ohmseek examples/inverter/h_bridge_square_wave.cir --pss --record 2 --out h_bridge_square_wave.csv --html h_bridge_square_wave.html
+
+V  Vin  vin 0 48
+GATE GA period=1m on=1u off=500u
+GATE GB period=1m on=501u off=1000u
+M  Q1   vin a  gate=GA ron=10m vf=0.8 rd=10m coss=200p
+M  Q2   a 0    gate=GB ron=10m vf=0.8 rd=10m coss=200p
+M  Q3   vin b  gate=GB ron=10m vf=0.8 rd=10m coss=200p
+M  Q4   b 0    gate=GA ron=10m vf=0.8 rd=10m coss=200p
+R  RL   a x    4
+L  LL   x b    1m
+.probe Vab = v(a,b)
+.probe iL = i(LL)
+.period 1m

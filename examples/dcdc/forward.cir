@@ -1,0 +1,22 @@
+* 单管正激 48 V → 12 V / 5 A，100 kHz，带去磁绕组（第三个绕组把励磁电流送回输入）
+* Single-switch forward converter, 48 V to 12 V / 5 A, 100 kHz; a third winding returns the magnetizing current to the input
+*
+* 跑法 / run: ohmseek examples/dcdc/forward.cir --pss --record 3 --out forward.csv --html forward.html
+
+V  Vin  vin 0 48
+GATE G  period=10u on=0 off=4u
+L  Lm   vin sw 1m
+K  T    3:2:3  vin sw  s 0  0 r
+M  Q1   sw 0   gate=G ron=20m vf=0.8 rd=10m
+D  D1   s x    vf=0.5 ron=5m
+D  D2   0 x    vf=0.5 ron=5m
+D  D3   r vin  vf=0.5 ron=20m
+L  L1   x vo   33u
+C  Co   vo 0   100u
+R  RL   vo 0   2.4
+.probe iL = i(L1)
+.probe iLm = i(Lm)
+.probe Vds = v(sw)
+.probe Vo = v(vo)
+.ic v(vo)=12
+.period 10u
