@@ -245,6 +245,9 @@ const OSC_PHASE: f64 = 1.0;
 /// |Im λ| > OSC_DAMP·|Re λ| 才算欠阻尼（ζ < 0.89；更重的阻尼半个周期就衰减到 e^{−2π} 以下，不会再穿越）
 const OSC_DAMP: f64 = 0.5;
 
+/// 子步上限小于这么多刻度（约 3.6 fs）就报错
+const MIN_OSC: i64 = 4;
+
 /// 开关组合的子步上限（刻度）：OSC_PHASE / 最快欠阻尼模态的 |Im λ|；没有振荡模态（或特征值不收敛）不限
 fn osc_step(a: &DMat) -> i64 {
     let w = eigvals(a).map_or(0.0, |ev| {
@@ -355,7 +358,12 @@ impl<'c> Sim<'c> {
     fn ensure(&mut self, bits: u64) -> Result<(), String> {
         if !self.modes.contains_key(&bits) {
             let sys = self.c.mode(bits)?;
-            let step = self.hmax_t.min(osc_step(&sys.a));
+            let osc = osc_step(&sys.a);
+            if osc < MIN_OSC {
+                // 不停下的话每步只走一两个刻度，看起来像挂住
+                return Err(tr!("开关组合 [{}] 下的振荡快到时间刻度分不开（{:.1e} s 转过 1 rad）：检查有没有特别小的电感或电容", "switch state [{}] oscillates faster than the time resolution (1 rad in {:.1e} s): check for an extremely small inductor or capacitor", self.c.describe_bits(bits), from_ticks(osc)));
+            }
+            let step = self.hmax_t.min(osc);
             if self.trace && step < self.hmax_t {
                 eprintln!("{}", tr!("[mode] [{}] 欠阻尼振荡限步 {:.3e} s（hmax {:.3e} s）", "[mode] [{}] step limited to {:.3e} s by an underdamped oscillation (hmax {:.3e} s)", self.c.describe_bits(bits), from_ticks(step), self.hmax));
             }
@@ -1179,6 +1187,87 @@ R Rg2 neg 0 1g
         let mut s = Sim::new(&c, 4.790046417141e-06 / 4000.0).unwrap();
         s.run_until(1e-4).unwrap();
         assert!(s.stats.diode_events > 0);
+    }
+
+    /// 全桥串联谐振：谐振腔的中间节点只接电感和电容，副边都关断时 Lr、Lm 是一个电感割集。lc = 谐振腔那几行
+    fn slr(lc: &str) -> Vec<f64> {
+        let net = format!("V Vg vin 0 200
+GATE GA period=25u on=0 off=7u
+GATE GB period=25u on=12.5u off=19.5u
+M Q1 vin a gate=GA ron=50m vf=0.7 rd=20m coss=100p
+M Q2 a 0 gate=GB ron=50m vf=0.7 rd=20m coss=100p
+M Q3 vin b gate=GB ron=50m vf=0.7 rd=20m coss=100p
+M Q4 b 0 gate=GA ron=50m vf=0.7 rd=20m coss=100p
+{lc}
+L Lm y b 10m
+K T 4:1:1 y b s1 0 0 s2
+D D1 s1 vo vf=0.5
+D D2 s2 vo vf=0.5
+C Co vo 0 470u
+R RL vo 0 1.875
+.ic v(vo)=24
+");
+        let c = Circuit::parse(&net).unwrap();
+        // 上管开、副边都关断：必须认出 i(Lr) = i(Lm) 这条约束（漏判时 A 里冒出 1e29）
+        let on = c.switches.iter().enumerate().filter(|(_, s)| s.name == "Q1.ch" || s.name == "Q4.ch").fold(0, |b, (i, _)| b | 1 << i);
+        assert_eq!(c.mode(on).unwrap().cons.map(|k| k.0.r), Some(1));
+        let mut s = Sim::new(&c, 25e-6 / 400.0).unwrap();
+        s.run_until(103e-6).unwrap();
+        ["i(Lr)", "i(Lm)", "v(vo)"].iter().map(|n| probe(&s, n)).collect()
+    }
+
+    #[test]
+    fn series_resonant_tank_order_irrelevant() {
+        // 同一个谐振腔，Lr、Cr 前后对调是同一个电路。以前 Lr 在前会挂住、串个小电阻会 NaN。
+        let a = slr("L Lr a x 50u\nC Cr x y 50n");
+        let b = slr("C Cr a x 50n\nL Lr x y 50u");
+        for (p, q) in a.iter().zip(&b) {
+            assert!((p - q).abs() < 1e-6 * (1.0 + q.abs()), "{a:?} {b:?}");
+        }
+        assert!(b[0].abs() > 0.1, "{b:?}");
+        let c = slr("L Lr a x1 50u\nR Rr x1 x 1u\nC Cr x y 50n");
+        for (p, q) in c.iter().zip(&b) {
+            assert!((p - q).abs() < 1e-4 * (1.0 + q.abs()), "{c:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn three_phase_rectifier_no_capacitors() {
+        // 三相二极管整流桥，一颗电容都没有，输出只经 1 MΩ 接地。以前 1 MΩ 被当成断开，t = 0 就报奇异。
+        // 平均值对教科书公式：3√3·Vm/π − 3ωL·Id/π（换相重叠）− 2Vf − 2Ron·Id
+        for extra in ["", "R RP p m 100k\n"] {
+            let net = format!("V Va a0 0 0 amp=326.6 f=50 ph=0
+V Vb b0 0 0 amp=326.6 f=50 ph=-120
+V Vc c0 0 0 amp=326.6 f=50 ph=120
+L La a0 a 0.5m
+L Lb b0 b 0.5m
+L Lc c0 c 0.5m
+D D1 a p vf=0.8 ron=10m
+D D4 m a vf=0.8 ron=10m
+D D3 b p vf=0.8 ron=10m
+D D6 m b vf=0.8 ron=10m
+D D5 c p vf=0.8 ron=10m
+D D2 m c vf=0.8 ron=10m
+L Ldc p q 10m
+R RL q m 20
+R Rg m 0 1meg
+{extra}");
+            let c = Circuit::parse(&net).unwrap();
+            // 全关断：三相电流 0、直流电感电流 0（并了 100 kΩ 就有通路，少一条）
+            assert_eq!(c.mode(0).unwrap().cons.map(|k| k.0.r), Some(if extra.is_empty() { 4 } else { 3 }));
+            let mut s = Sim::new(&c, 2e-5).unwrap();
+            s.run_until(0.1).unwrap();
+            let (mut sum, n) = (0.0, 2000);
+            for k in 0..n {
+                s.run_until(0.1 + 0.02 * (k + 1) as f64 / n as f64).unwrap();
+                sum += probe(&s, "i(Ldc)");
+            }
+            let id = sum / n as f64;
+            let pi = std::f64::consts::PI;
+            let want = (3.0 * 3f64.sqrt() * 326.6 / pi - 1.6) / (20.0 + 0.02 + 3.0 * 2.0 * pi * 50.0 * 0.5e-3 / pi);
+            assert!((id / want - 1.0).abs() < 1e-3, "Id {id} 应为 {want}");
+            assert_eq!(s.stats.inductor_cuts, 0);
+        }
     }
 
     #[test]

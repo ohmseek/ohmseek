@@ -48,12 +48,8 @@
 //! 外部输入 u = [1; sin ω₁t; cos ω₁t; …]：常数 1 之后每个交流源一对振荡器状态，du/dt = Ω·u（旋转），
 //! 和电路状态一起进 e^{Ah}，正弦源也是分段精确的。b 因此是 n×nu 矩阵（第 0 列直流）。
 
-use crate::dmat::{equilibrate, solve, sym_eig, DMat};
+use crate::dmat::{left_null, solve, sym_eig, DMat, NOISE};
 use std::collections::HashMap;
-
-/// 指数 2 找零空间（solve 已判奇异后）：行列平衡后的 M_aa·M_aaᵀ 特征值 ≤ NULL_REL·λmax 算零空间（奇异值比 1e-6；
-/// Jacobi 舍入约 n·eps·λmax ~ 1e-14，留两个量级）。
-const NULL_REL: f64 = 1e-12;
 
 /// 按列做修正 Gram–Schmidt 正交归一（列数很少）
 fn orthonormalize_cols(w: &mut DMat) {
@@ -736,7 +732,7 @@ impl Circuit {
 
         // 坐标变换（节点块）：
         //   1) 约束空间 R：V 源、变压器电压比这些「只含节点电压」的约束行张成的空间（直流源 → 这些坐标是常数）；
-        //   2) 零空间 N 里再对电容矩阵做特征分解：特征值 > 0 的是状态，≈ 0 的是代数量。
+        //   2) 零空间 N 里再分有电容的方向（状态）和没有电容的方向（代数量）。
         // 约束电流（V 源电流、绕组电流）只出现在 R 方向的 KCL 和安匝行里，第二步单独解（带电容充电电流）。
         let all: Vec<usize> = (0..nn).collect();
         let g = m.sub(&cons_rows, &all);
@@ -750,21 +746,38 @@ impl Circuit {
         let rb = vg.sub(&all, &rcols);
         let nb = vg.sub(&all, &ncols);
         let cn = e.sub(&all, &all);
-        let (lam, u) = sym_eig(&nb.transpose().matmul(&cn).matmul(&nb));
-        let nbu = nb.matmul(&u);
-        // 判「有没有电容」的参照量取整个节点电容矩阵的最大元，不能只看零空间块：
-        // 电容全落在约束方向时（浮空副边直接挂电容）零空间块的真实值是 0，只剩 ~1e-38 的舍入，
-        // 拿它自己当参照，噪声就被当成一个 ~1e-31 F 的状态，A 里出现 1e36 的元素。
-        let cmax = cn.a.iter().fold(0.0f64, |s, v| s.max(v.abs()));
-        let lmax = lam.iter().fold(0.0f64, |s, v| s.max(v.abs())).max(cmax);
+        // 哪些方向没有电容只看接法、和容值无关，所以按「每颗电容都是 1」分。直接拿真实电容矩阵做特征分解的话，
+        // 470 µF 和 100 pF 在一起时小电容那边的方向只准到 1e-14 ~ 1e-9，没有电容的方向里会混进别的节点，
+        // 代数方程该全 0 的行就不是 0 了（见 mode() 的判秩）。真实容值只在有电容的子空间里用来取状态坐标。
+        let mut c1 = DMat::zeros(nn, nn);
+        for b in bs.iter().filter(|b| b.kind == 'C' && b.v != 0.0) {
+            for (p, q, s) in [(b.a, b.a, 1.0), (b.a, b.b, -1.0), (b.b, b.a, -1.0), (b.b, b.b, 1.0)] {
+                if let (Some(r), Some(c)) = (vi(p), vi(q)) {
+                    c1.add(r, c, s);
+                }
+            }
+        }
+        let nc = ncols.len();
+        let (l1, u1) = sym_eig(&nb.transpose().matmul(&c1).matmul(&nb));
+        // 门槛按 1 取：全部电容都落在约束方向时（浮空副边直接挂电容）l1 只剩舍入，不能拿它自己当参照
+        let l1max = l1.iter().fold(1.0f64, |s, v| s.max(v.abs()));
+        let alln: Vec<usize> = (0..nc).collect();
+        let (capd, free): (Vec<usize>, Vec<usize>) = (0..nc).partition(|&j| l1[j] > 1e-10 * l1max);
+        let nbc = nb.matmul(&u1.sub(&alln, &capd));
+        let nbf = nb.matmul(&u1.sub(&alln, &free));
+        let (_, uc) = sym_eig(&nbc.transpose().matmul(&cn).matmul(&nbc));
+        let nbc = nbc.matmul(&uc);
         let r = rcols.len();
         let mut q = DMat::zeros(nn, nn);
         for i in 0..nn {
             for j in 0..r {
                 q.set(i, j, rb.at(i, j));
             }
-            for j in 0..ncols.len() {
-                q.set(i, r + j, nbu.at(i, j));
+            for j in 0..capd.len() {
+                q.set(i, r + j, nbc.at(i, j));
+            }
+            for j in 0..free.len() {
+                q.set(i, r + capd.len() + j, nbf.at(i, j));
             }
         }
         let mut t = DMat::eye(n);
@@ -777,7 +790,7 @@ impl Circuit {
         let mut a_idx: Vec<usize> = (0..r).collect();
         let mut a_rows = vec![];
         for j in 0..ncols.len() {
-            if lam[j].abs() > 1e-13 * lmax.max(1e-300) {
+            if j < capd.len() {
                 d_idx.push(r + j);
             } else {
                 a_idx.push(r + j);
@@ -951,60 +964,42 @@ impl Circuit {
         let mda = mt.sub(d, a);
         let edd = self.e.sub(d, d);
         let mut cons = None;
-        // 指数 2 判定：奇异与否只由 solve 判（行列平衡后主元 ≤ 1e-14）。奇异时再找左零空间：
-        // M_aa 行列平衡后 M'·M'ᵀ 的特征值 ≤ NULL_REL·λmax 的方向。修前零空间门槛 1e-18·λmax 低于 Jacobi 自己的舍入
-        // （~eps·λmax），真割集一个零空间向量都找不到（无 Coss 同步 buck 死区报奇异）。
-        // 不拿特征值判奇异：M·Mᵀ 把条件数平方，10 pΩ 串 1 Ω 这种合法电路（σ 比 1e-11）在 λ 上已和 0 分不开。
-        let k_direct = if na > 0 { solve(&maa, &rhs) } else { None };
-        let mut nul_split = None;
-        if na > 0 && k_direct.is_none() {
-            let (dr, dc) = equilibrate(&maa);
-            let mut ms = maa.clone();
-            for i in 0..na {
-                for j in 0..na {
-                    ms.a[i * na + j] *= dr[i] * dc[j];
-                }
-            }
-            let (lw, wv) = sym_eig(&ms.matmul(&ms.transpose()));
-            let lmax = lw.iter().fold(0.0f64, |s, v| s.max(v.abs()));
-            let nul: Vec<usize> = (0..na).filter(|&j| lw[j] <= NULL_REL * lmax).collect();
-            if !nul.is_empty() {
-                let rng: Vec<usize> = (0..na).filter(|&j| lw[j] > NULL_REL * lmax).collect();
-                // W'ᵀ·M' = 0 → (diag(dr)·W')ᵀ·M_aa = 0：还原到原方程，再正交归一（和修前一样每列单位 2-范数）
-                let mut w = DMat::zeros(na, nul.len());
-                for (q, &j) in nul.iter().enumerate() {
-                    for i in 0..na {
-                        w.set(i, q, dr[i] * wv.at(i, j));
-                    }
-                }
-                orthonormalize_cols(&mut w);
-                let mut wp = DMat::zeros(na, rng.len());
-                for (q, &j) in rng.iter().enumerate() {
-                    for i in 0..na {
-                        wp.set(i, q, dr[i] * wv.at(i, j));
-                    }
-                }
-                nul_split = Some((w, wp, nul.len()));
-            }
-        }
+        // 指数 2 判定：清掉舍入噪声后 M_aa 缺秩就是指数 2，缺的行组合（左零空间）就是状态约束。
+        // 噪声要连变换矩阵一起清：T 来自特征分解，该是 0 的地方有 1e-17。例：串联谐振腔 L—C—变压器，中间两个节点只接
+        // 电感电流（状态），代数块里那一行本该全 0，留着噪声会被平衡放大、当成非奇异，A 里冒出 1e29。
+        // 非奇异时仍用没清过的矩阵求解。
+        let tc = DMat { r: self.t.r, c: self.t.c, a: self.t.a.iter().map(|&v| if v.abs() <= NOISE { 0.0 } else { v }).collect() };
+        let ttc = tc.transpose();
+        let mc = ttc.matmul_clean(&m).matmul_clean(&tc);
+        let maa_c = mc.sub(ar, a);
+        let (piv_rows, nul) = left_null(&maa_c);
         let k = if na == 0 {
             rhs
-        } else if let Some(k) = k_direct {
-            k
-        } else if nul_split.is_none() {
-            return Err(tr!("开关组合 [{}] 下代数方程奇异，但找不到约束方向（元件取值跨度过大？）", "algebraic equations are singular for switch state [{}], but no constraint direction was found (element values too far apart?)", self.describe_bits(bits)));
+        } else if nul.r == 0 {
+            solve(&maa, &rhs).ok_or_else(|| tr!("开关组合 [{}] 下代数方程奇异（元件取值跨度过大？）", "algebraic equations are singular for switch state [{}] (element values too far apart?)", self.describe_bits(bits)))?
         } else {
             // 指数 2：电感割集（如两只整流管都关断时 Lr、Lm 串联）或电容环。
             // M_aa 的左零空间 W 给出状态约束 C·[x;1] = W^T [M_ad | b_a] = 0；把这几行换成它的导数 C_x·dx/dt = 0。
-            let (w, wp, nnul) = nul_split.take().unwrap();
-            let nul: Vec<usize> = (0..nnul).collect();
-            let c = w.transpose().matmul(&rhs); // k × (nd+nu)
-            let krows: Vec<usize> = (0..nul.len()).collect();
+            let mut w = nul.transpose();
+            orthonormalize_cols(&mut w);
+            let (maa, mda) = (maa_c, mc.sub(d, a));
+            let mut rhs = DMat::zeros(na, nx);
+            let btc = ttc.matmul_clean(&b);
+            for (i, &ai) in ar.iter().enumerate() {
+                for (j, &dj) in d.iter().enumerate() {
+                    rhs.set(i, j, mc.at(ai, dj));
+                }
+                for u in 0..nu {
+                    rhs.set(i, nd + u, btc.at(ai, u));
+                }
+            }
+            let c = w.transpose().matmul_clean(&rhs); // k × (nd+nu)
+            let krows: Vec<usize> = (0..nul.r).collect();
             let cx = c.sub(&krows, &(0..nd).collect::<Vec<_>>());
             let g = solve(&edd.transpose(), &cx.transpose()).ok_or_else(|| tr!("E_dd 奇异", "E_dd is singular"))?.transpose(); // C_x E⁻¹
-            let top = wp.transpose().matmul(&maa);
-            let bot = g.matmul(&mda);
-            let rtop = wp.transpose().matmul(&rhs);
+            let top = maa.sub(&piv_rows, &(0..na).collect::<Vec<_>>());
+            let bot = g.matmul_clean(&mda);
+            let rtop = rhs.sub(&piv_rows, &(0..nx).collect::<Vec<_>>());
             // 求导后的约束：C_x·dx/dt + C_u·Ω·u = 0（交流源进约束时 C_u ≠ 0）
             let mut rbot = g.matmul(&fd);
             let cuo = c.sub(&krows, &(nd..nx).collect::<Vec<_>>()).matmul(&om);

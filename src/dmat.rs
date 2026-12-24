@@ -76,6 +76,18 @@ impl DMat {
         }
         m
     }
+    /// 乘积，但把舍入噪声清成 0：|元素| ≤ NOISE·Σ|a·b| 说明是大数相消剩下的，真值就是 0。
+    /// 判秩之前必须清掉，否则整行都是 1e-17 噪声的行会被行列平衡放大到 1，奇异矩阵被判成非奇异。
+    pub fn matmul_clean(&self, o: &DMat) -> DMat {
+        let mut m = self.matmul(o);
+        let abs = |x: &DMat| DMat { r: x.r, c: x.c, a: x.a.iter().map(|v| v.abs()).collect() };
+        for (v, s) in m.a.iter_mut().zip(abs(self).matmul(&abs(o)).a) {
+            if v.abs() <= NOISE * s {
+                *v = 0.0;
+            }
+        }
+        m
+    }
     pub fn matvec(&self, x: &[f64]) -> Vec<f64> {
         assert_eq!(self.c, x.len());
         (0..self.r).map(|i| dot(&self.a[i * self.c..(i + 1) * self.c], x)).collect()
@@ -130,6 +142,67 @@ pub fn equilibrate(a: &DMat) -> (Vec<f64>, Vec<f64>) {
     (dr, dc)
 }
 
+/// 舍入噪声的相对门槛（矩阵元、判奇异的主元共用）
+pub const NOISE: f64 = 1e-14;
+
+/// 左零空间（全主元消去，先行列平衡）。返回 (主元行下标, 零空间)：零空间每行 w 满足 w·A = 0，行数 = n − 秩。
+/// 主元门槛和 solve 同一个。不用 A·Aᵀ 的特征值：那样条件数平方，1 MΩ 这种弱连接（奇异值比 1e-6，平方 1e-12）
+/// 会和真零混在一起。A 要先清过噪声（见 matmul_clean）。
+pub fn left_null(a: &DMat) -> (Vec<usize>, DMat) {
+    let n = a.r;
+    assert_eq!(a.c, n);
+    let (dr, dc) = equilibrate(a);
+    let mut m = a.clone();
+    for i in 0..n {
+        for j in 0..n {
+            m.a[i * n + j] *= dr[i] * dc[j];
+        }
+    }
+    let mut w = DMat::eye(n); // 行变换的累积：w · (平衡后的 A) = m
+    let mut row: Vec<usize> = (0..n).collect();
+    let mut col: Vec<usize> = (0..n).collect();
+    let scale = m.a.iter().fold(0.0f64, |s, v| s.max(v.abs())).max(1e-300);
+    let mut rank = n;
+    for k in 0..n {
+        let (mut pi, mut pj, mut pv) = (k, k, 0.0f64);
+        for i in k..n {
+            for j in k..n {
+                let v = m.at(row[i], col[j]).abs();
+                if v > pv {
+                    (pi, pj, pv) = (i, j, v);
+                }
+            }
+        }
+        if pv <= NOISE * scale {
+            rank = k;
+            break;
+        }
+        row.swap(k, pi);
+        col.swap(k, pj);
+        let (rk, piv) = (row[k], m.at(row[k], col[k]));
+        for &ri in &row[k + 1..] {
+            let f = m.at(ri, col[k]) / piv;
+            if f == 0.0 {
+                continue;
+            }
+            for j in 0..n {
+                let (v, u) = (m.at(rk, j), w.at(rk, j));
+                m.add(ri, j, -f * v);
+                w.add(ri, j, -f * u);
+            }
+        }
+    }
+    let mut nul = DMat::zeros(n - rank, n);
+    for (q, &ri) in row[rank..].iter().enumerate() {
+        for j in 0..n {
+            nul.set(q, j, w.at(ri, j) * dr[j]); // 还原到平衡前的方程
+        }
+    }
+    let mut piv = row[..rank].to_vec();
+    piv.sort_unstable();
+    (piv, nul)
+}
+
 /// 解 A X = B（先行列平衡，再部分主元高斯消去）。A 奇异返回 None。
 /// 判奇异：平衡后的主元 ≤ 1e-14（平衡后各行列最大元 ~1，相当于按行列各自量级的相对门槛）。
 pub fn solve(a: &DMat, b: &DMat) -> Option<DMat> {
@@ -157,7 +230,7 @@ pub fn solve(a: &DMat, b: &DMat) -> Option<DMat> {
                 p = i;
             }
         }
-        if m.at(p, k).abs() <= 1e-14 * scale {
+        if m.at(p, k).abs() <= NOISE * scale {
             return None;
         }
         if p != k {
