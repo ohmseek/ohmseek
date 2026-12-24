@@ -19,6 +19,30 @@ use std::fmt::Write as _;
 
 const F_MAX: f64 = 50e6;
 
+/// 一个门极这个周期的导通区间（刻度，0..n）：跨周期边界的拆成头尾两段，再排序、把重叠和相接的合并
+fn intervals<'a>(pulses: impl Iterator<Item = &'a Pulse>, n: i64) -> Vec<(i64, i64)> {
+    let at = |x: f64| (x * n as f64).round() as i64;
+    let mut v = vec![];
+    for &Pulse { on, off } in pulses {
+        if on < off {
+            v.push((at(on), at(off)));
+        } else if on > off {
+            v.push((0, at(off)));
+            v.push((at(on), n));
+        }
+    }
+    v.retain(|p| p.0 < p.1);
+    v.sort_unstable();
+    let mut out: Vec<(i64, i64)> = vec![];
+    for p in v {
+        match out.last_mut() {
+            Some(q) if p.0 <= q.1 => q.1 = q.1.max(p.1),
+            _ => out.push(p),
+        }
+    }
+    out
+}
+
 pub struct PwmCtl<'l> {
     lib: &'l CtlLib,
     probes: Vec<usize>,
@@ -82,9 +106,10 @@ impl<'l> PwmCtl<'l> {
             return Err(bad(tr!("封波标志 off = {o}（只能是 0 或 1）", "off = {o} (it must be 0 or 1)")));
         }
         for (k, g) in self.lib.gates.iter().enumerate() {
-            let Pulse { on, off } = p.gate[k];
-            if !((0.0..=1.0).contains(&on) && (0.0..=1.0).contains(&off)) {
-                return Err(bad(tr!("门极 {g} 的开通、关断时刻是 {on}、{off}（按周期的比例写，都要在 0 到 1 之间）", "on = {on}, off = {off} for gate {g} (fractions of the period, both between 0 and 1)")));
+            for &Pulse { on, off } in std::iter::once(&p.gate[k]).chain(&p.extra[k]) {
+                if !((0.0..=1.0).contains(&on) && (0.0..=1.0).contains(&off)) {
+                    return Err(bad(tr!("门极 {g} 的开通、关断时刻是 {on}、{off}（按周期的比例写，都要在 0 到 1 之间）", "on = {on}, off = {off} for gate {g} (fractions of the period, both between 0 and 1)")));
+                }
             }
         }
         if p.off == 1 {
@@ -116,23 +141,17 @@ impl<'l> PwmCtl<'l> {
     fn load(&mut self, sim: &mut Sim, t0: i64) {
         let n = self.period();
         for (k, &g) in self.gates.iter().enumerate() {
-            let Pulse { on, off } = self.shadow.gate[k];
-            let at = |x: f64| t0 + (x * n as f64).round() as i64;
-            if self.shadow.off == 1 || on == off {
-                sim.schedule(g, t0, false);
-                continue;
-            }
-            let on = if on == 1.0 { 0.0 } else { on };
-            // 周期开始时的电平：从 0 开通，或者脉冲跨过周期边界
-            sim.schedule(g, t0, on == 0.0 || (on > off && off > 0.0));
-            if on > off && off > 0.0 {
-                sim.schedule(g, at(off), false);
-            }
-            if on > 0.0 {
-                sim.schedule(g, at(on), true);
-            }
-            if on < off && off < 1.0 {
-                sim.schedule(g, at(off), false);
+            let pulses = std::iter::once(&self.shadow.gate[k]).chain(&self.shadow.extra[k]);
+            let iv = if self.shadow.off == 1 { vec![] } else { intervals(pulses, n) };
+            // 周期开始时的电平，再排周期里的边沿
+            sim.schedule(g, t0, iv.first().is_some_and(|v| v.0 == 0));
+            for (a, b) in iv {
+                if a > 0 {
+                    sim.schedule(g, t0 + a, true);
+                }
+                if b < n {
+                    sim.schedule(g, t0 + b, false);
+                }
             }
         }
         self.next_pwm = t0 + n;

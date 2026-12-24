@@ -95,6 +95,49 @@ pub fn window_arg(args: &[String], tend: f64) -> Result<Option<(f64, f64)>, Stri
     Ok(Some((a, b)))
 }
 
+/// 只记指定的列：各类信号的下标，按用户写的顺序
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Keep {
+    pub gates: Vec<usize>,
+    pub switches: Vec<usize>,
+    pub probes: Vec<usize>,
+}
+
+impl Keep {
+    /// 空格分开的列名（和 CSV 表头一样写：探针名、v(节点)、i(元件)、g(门极)、s(开关)），重复的只算一次
+    pub fn parse(c: &Circuit, names: &str) -> Result<Keep, String> {
+        let mut k = Keep::default();
+        for n in names.split_whitespace() {
+            let inner = |p: &str| n.strip_prefix(p).and_then(|x| x.strip_suffix(')'));
+            let (list, i) = if let Some(i) = c.probe_index(n) {
+                (&mut k.probes, i)
+            } else if let Some(i) = inner("g(").and_then(|g| c.gates.iter().position(|x| x.name == g)) {
+                (&mut k.gates, i)
+            } else if let Some(i) = inner("s(").and_then(|s| c.switches.iter().position(|x| x.name == s)) {
+                (&mut k.switches, i)
+            } else {
+                return Err(tr!("--keep 里的 {n} 不是这个电路的信号（写法同 CSV 表头：探针名、v(节点)、i(元件)、g(门极)、s(开关)）", "--keep: {n} is not a signal of this circuit (write it as in the CSV header: a .probe name, v(node), i(element), g(gate) or s(switch))"));
+            };
+            if !list.contains(&i) {
+                list.push(i);
+            }
+        }
+        if k == Keep::default() {
+            return Err(tr!("--keep 后面要写信号名，几个用空格分开、外面加引号，例如 --keep \"iL Vo\"", "--keep needs signal names, separated by spaces inside quotes, for example --keep \"iL Vo\""));
+        }
+        Ok(k)
+    }
+
+    fn all(c: &Circuit) -> Keep {
+        Keep { gates: (0..c.gates.len()).collect(), switches: (0..c.switches.len()).collect(), probes: (0..c.probes.len()).collect() }
+    }
+
+    /// 命令行里的 `--keep "名字 名字"`；没有这个参数返回 None
+    pub fn from_args(args: &[String], c: &Circuit) -> Result<Option<Keep>, String> {
+        args.iter().position(|a| a == "--keep").map(|i| Keep::parse(c, args.get(i + 1).filter(|s| !s.starts_with("--")).map_or("", |s| s))).transpose()
+    }
+}
+
 /// 每控制周期一行的 CSV 里落在窗口 [a, b] 的行，另加窗口开始前的最后一行（网页看开关细节时用）
 pub fn samples_in(csv: &str, a: f64, b: f64) -> String {
     let t = |l: &str| l.split(',').next().and_then(|t| t.parse::<f64>().ok()).unwrap_or(f64::NAN);
@@ -107,7 +150,7 @@ pub fn samples_in(csv: &str, a: f64, b: f64) -> String {
 pub fn write_files(c: &Circuit, sim: &Sim, rows: &[Row], out: &str, netlist: &str, extra: &str) -> Result<(String, String), String> {
     let stem = out.strip_suffix(".csv").unwrap_or(out);
     let p = format!("{stem}.trace.csv");
-    write_csv(c, rows, &p)?;
+    write_csv(c, rows, sim.keep.as_ref(), &p)?;
     let mp = format!("{stem}.trace.meta.json");
     std::fs::write(&mp, meta_json(c, sim, netlist, rows.len(), extra)).map_err(|e| tr!("{mp}：{e}", "{mp}: {e}"))?;
     Ok((p, mp))
@@ -117,22 +160,23 @@ pub fn jstr(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// 写 CSV。`exact`：时间列用最短往返表示（同一时刻的多行要能逐位比较）；数值列 9 位有效数字。
-pub fn write_csv(c: &Circuit, rows: &[Row], path: &str) -> Result<(), String> {
+/// 写 CSV。`keep`：记录时用的列（和 `Sim::keep` 一致），None = 全部。`exact`：时间列用最短往返表示（同一时刻的多行要能逐位比较）；数值列 9 位有效数字。
+pub fn write_csv(c: &Circuit, rows: &[Row], keep: Option<&Keep>, path: &str) -> Result<(), String> {
+    let k = keep.cloned().unwrap_or_else(|| Keep::all(c));
     let mut f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))?);
     let mut hdr = vec!["t_s".to_string(), "kind".into(), "ev".into()];
-    hdr.extend(c.gates.iter().map(|g| format!("g({})", g.name)));
-    hdr.extend(c.switches.iter().map(|s| format!("s({})", s.name)));
-    hdr.extend(c.probes.iter().map(|p| p.name.clone()));
+    hdr.extend(k.gates.iter().map(|&i| format!("g({})", c.gates[i].name)));
+    hdr.extend(k.switches.iter().map(|&i| format!("s({})", c.switches[i].name)));
+    hdr.extend(k.probes.iter().map(|&i| c.probes[i].name.clone()));
     writeln!(f, "{}", hdr.join(",")).map_err(|e| e.to_string())?;
-    let mut line = String::with_capacity(64 + 16 * c.probes.len());
+    let mut line = String::with_capacity(64 + 16 * k.probes.len());
     for r in rows {
         line.clear();
         line += &format!("{},{},{}", r.t, r.kind, r.ev);
-        for i in 0..c.gates.len() {
+        for i in &k.gates {
             line += if r.gates >> i & 1 == 1 { ",1" } else { ",0" };
         }
-        for i in 0..c.switches.len() {
+        for i in &k.switches {
             line += if r.bits >> i & 1 == 1 { ",1" } else { ",0" };
         }
         for &v in &r.vals {

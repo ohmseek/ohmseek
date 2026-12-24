@@ -29,6 +29,7 @@ ohmseek my.cir --tend 2m --from 1.5m --out my.csv --html my.html --lang en
 | `--warm N` | Transient periods before the steady-state solve (default 20) |
 | `--tol`, `--maxit` | Steady-state tolerance (1e-9) and iteration limit (30) |
 | `--tend T`, `--from T0` | Without `--pss`: transient from the initial values to T, recorded from T0 on |
+| `--keep "iL Vo g(HS)"` | Record only these columns, written as in the CSV header; the rest are neither computed nor stored. The results do not change. Use it for long runs and circuits with many elements, where the full CSV is large. With `--ctl` it applies to `--trace` |
 | `--out`, `--html` | Output files (default `ohmseek_out.csv`, no page) |
 
 ### Netlist example: synchronous buck, 12 V to about 4.8 V
@@ -122,6 +123,7 @@ The C file defines `OHMSEEK_CTL_FOR 2`, includes `ohmseek_ctl.h` (supplied by th
 
 - `pwm->freq`: PWM frequency in Hz, common to all gates. Set it on every step or at least once.
 - `pwm->gate[k].on`, `.off`: gate k conducts from `on` to `off`, as fractions of the period from 0 to 1. `on` > `off` wraps around the end of the period; equal values keep it off.
+- `pwm->extra[k][0..2]`: up to three more pulses per period for gate k, written the same way. The gate conducts during all of them; pulses that overlap or touch are joined. Leave them alone if one pulse is enough.
 - `ohmseek_leg(pwm, hi, lo, duty, phase, dead)` fills in a complementary pair: `gate[hi]` conducts for `duty` starting at `phase`, `gate[lo]` for the rest, and each turn-on is delayed by `dead` seconds. Set `pwm->freq` first.
 - New values take effect together at the start of the next PWM period. The first PWM period has no pulses.
 - `pwm->off = 1` turns every gate off at once; after it goes back to 0, pulses resume at the start of the next period.

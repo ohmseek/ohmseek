@@ -84,7 +84,7 @@ ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc
 
 **C compiler**: the full archive bundles w64devkit (gcc), unpacked on first use to `%PUBLIC%\w64devkit-2.11` (about 750 MB, once; the path is ASCII-only because the compiler fails to link from a non-ASCII path). The lite archive has no compiler; install gcc yourself. Search order: `--cc path`, then the `OHMSEEK_CC` environment variable, then the bundled w64devkit, then `gcc` / `cc` on PATH. On Linux and macOS the system `cc` builds a .so (tested automatically on Linux, not yet on macOS).
 
-Options: `ohmseek <netlist> --ctl file.c --tend T [--trace T0 T1] [--cc compiler] [--out file.csv] [--html file.html]`; `totem_pfc` takes the same ones, plus `--ctl builtin`. `--trace T0 T1` also records every switching event in that window (gates, inductor current and so on); on the page the C variables line up with the real sampling instants.
+Options: `ohmseek <netlist> --ctl file.c --tend T [--trace T0 T1] [--cc compiler] [--out file.csv] [--html file.html]`; `totem_pfc` takes the same ones, plus `--ctl builtin`. `--trace T0 T1` also records every switching event in that window (gates, inductor current and so on); on the page the C variables line up with the real sampling instants. `--keep "iL Vo"` records only the named signals (written as in the CSV header) in the event-by-event waveforms, with or without `--ctl`; the results do not change and long runs give much smaller files.
 
 **Speed**: the totem-pole PFC example simulates 0.4 s (20 line cycles, 26,000 switching cycles) in about 1.0 to 1.7 s on an i7-12700H laptop, single-threaded; each run also spends about 0.5 s compiling the C control code.
 

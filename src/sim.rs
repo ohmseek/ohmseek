@@ -185,6 +185,8 @@ pub struct Sim<'c> {
     pub hmax: f64,
     hmax_t: i64,
     pub rec: Option<Vec<Row>>,
+    /// 只记这些列（`--keep`）；None = 全部。给了它，Row::vals 就只有 keep.probes 那几个，按它的顺序
+    pub keep: Option<crate::trace::Keep>,
     pub stats: Stats,
     pub trace: bool,
     post_h: i64,
@@ -264,6 +266,7 @@ impl<'c> Sim<'c> {
             hmax,
             hmax_t,
             rec: None,
+            keep: None,
             stats: Stats::default(),
             trace: std::env::var("OHMSEEK_TRACE").is_ok(),
             post_h: 0,
@@ -659,7 +662,15 @@ impl<'c> Sim<'c> {
         if self.rec.is_none() {
             return;
         }
-        let vals = self.sys(self.s.bits).p.matvec(&self.s.x);
+        let keep = self.keep.take();
+        let x = std::mem::take(&mut self.s.x);
+        let p = &self.sys(self.s.bits).p;
+        let vals = match &keep {
+            Some(k) => k.probes.iter().map(|&i| p.row_dot(i, &x)).collect(),
+            None => p.matvec(&x),
+        };
+        self.s.x = x;
+        self.keep = keep;
         let gates = self.s.gate_on.iter().enumerate().fold(0u64, |a, (i, &g)| a | (g as u64) << i);
         let row = Row { t: self.s.t, kind, ev, bits: self.s.bits, gates, vals };
         self.rec.as_mut().unwrap().push(row);
