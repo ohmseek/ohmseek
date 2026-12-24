@@ -1,0 +1,11 @@
+* 同步 buck 12 V，外部门极（由 ohmseek_ac 的 PWM 调制器驱动），100 kHz
+V Vin vin 0 12
+M Q1 vin sw gate=GH ron=10m rd=10m vf=0.7
+M Q2 sw 0 gate=GL ron=10m rd=10m vf=0.7
+L L1 sw x 22u
+R RL x vo 20m
+R Rc vo c 20m
+C C1 c 0 100u
+R Rload vo 0 2
+GATE GH ext
+GATE GL ext

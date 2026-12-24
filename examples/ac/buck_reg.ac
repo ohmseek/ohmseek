@@ -1,0 +1,9 @@
+# 同步 buck，规则采样 PWM（数字控制看到的被控对象，用 v(vo)@tk 列设计）
+#   ohmseek_ac lin   examples/ac/buck_reg.ac -o buck_reg_lin.csv
+#   ohmseek_ac design buck_reg_lin.csv --col "v(vo)@tk" --type t3 --fc 5k --pm 50 --fs 100k --delay 1 --probe "v(vo)" --ref 4.72
+netlist buck_ext.cir
+period 10u
+pwm GH GL d=0.4 dead=0 mode=regular
+inject duty amp=1e-3
+out v(vo)
+sweep 50 49k 60 log

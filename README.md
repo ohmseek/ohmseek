@@ -1,0 +1,141 @@
+# Ohmseek：快速、好接入的电力电子仿真器
+
+[English](README.en.md)
+
+写一个文本网表，一条命令出波形。用 Rust 写，不依赖第三方库。
+
+- **快**：开关频率和工频放在一起仿也不慢。自带的图腾柱 PFC 双闭环例子（65 kHz，仿真 0.4 s）用时见下文。
+- **准**：两次开关动作之间用精确解，不靠缩小步长换精度；二极管换流时刻在精确解上求根。
+- **好接入**：网表是纯文本，结果是 CSV 和一个双击就能看的网页（电路图 + 波形），脚本和 AI 都能直接驱动。
+- **能测环路**：自带小信号扫频、环路增益和补偿器设计（`ohmseek_ac`）。
+
+## 三分钟上手
+
+**Windows 直接用**：在 Releases 页下载压缩包，解压后在该目录打开终端：
+
+```
+ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv --html buck.html
+```
+
+双击 `buck.html`，上面是仿真的电路图，下面是波形：
+
+- 单击波形定时刻，电路图里红色的管子正在导通，旁边是此刻的电流；
+- 横着拖放大时间，竖着拖放大幅值，双击恢复；
+- 把信号从列表或电路图拖进波形区，可以叠在一起或单独一条；
+- 「A/B 测量」拖两条线，读时间差和数值差；
+- 「控制算法」显示这次仿真用的控制代码和网表，点波形上某一刻，代码行尾就显示各变量当时的值（会一起存进网页，发给别人前留意）；
+- 工具栏最右边的按钮切换中英文，默认跟浏览器走。
+
+**自己编译**：装 [Rust](https://www.rust-lang.org/)（stable），然后
+
+```
+cargo build --release
+cargo test --release
+```
+
+程序在 `target/release/`。Windows 上没装 Visual Studio 链接器时，用 `python build.py build`（需要 `stable-x86_64-pc-windows-gnu` 工具链）。跑测试还要一个 C 编译器（gcc 或 cc，见下文「控制算法用 C 写」），PFC 例子的控制代码是 C。
+
+## 例子
+
+| 例子 | 内容 | 命令 |
+|---|---|---|
+| 同步 Buck | 12 V → 约 4.8 V，200 kHz，带死区 | `ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv --html buck.html` |
+| 半桥 LLC | 400 V → 12 V / 240 W，100 kHz，二极管整流 | `ohmseek examples/llc_400v12v.cir --pss --record 3 --out llc.csv --html llc.html` |
+| 图腾柱 PFC | 230 Vac → 400 V / 1 kW，数字双闭环 | `totem_pfc examples/totem_pfc.cir --tend 0.4 --out pfc.csv --html pfc.html` |
+| 图腾柱 PFC 的开关细节 | 同上，看峰值附近 100 µs 里每次开关动作 | `totem_pfc examples/totem_pfc.cir --tend 0.4 --trace 0.305 0.3051 --out pfc_sw.csv --html pfc_sw.html` |
+| 环路扫频 | 同步 Buck 的开环传函和环路增益 | 见 [docs/ac.md](docs/ac.md) |
+
+### 控制算法用 C 写
+
+PFC 例子的控制算法是 C 代码：`examples/totem_pfc.c`（加上头文件 `examples/ohmseek_ctl.h`）。每次运行 `totem_pfc` 时现编现载，改完 .c 直接重跑就生效，不用重新编译 Ohmseek：
+
+```
+totem_pfc examples/totem_pfc.cir --tend 0.4 --ctl 我的控制.c --out pfc.csv --html pfc.html
+```
+
+- 不给 `--ctl` 就用自带的 `examples/totem_pfc.c`。只编译命令行上明确给出的文件，网表里不能指定；
+- 同一份 C 控制代码，仿真和 DSP 共用：算法部分是 C99、只用 32 位 float，不用 malloc、stdio、全局时间和操作系统，状态都在一个结构体里，入口只有初始化和每个控制周期调一次的计算。外设配置（ADC 采样时刻、PWM、死区、中断）要自己写，执行时间要在真芯片上量；
+- 想在网页上看的变量，在文件末尾的登记表里加一行 `OHMSEEK_FLOAT(变量, "名字", "单位")`，就多一条可选波形和一列 CSV（排在原有列后面）。登记表只在仿真编译时生效（`#ifdef OHMSEEK_SIM`），DSP 上不占代码；
+- 网页「控制算法」面板显示这次真正用的那份 .c；点代码里带下划线的变量名，把它加进或去掉波形；点波形名字，跳到算出它的那一行。C 变量只在控制时刻更新，画成阶梯；
+- 编译不过时原样给出编译器的「文件:行号: 错误」，退出码非 0；警告照常显示，不拦。C 代码算出 NaN、无穷或越界的占空比会直接报错停下。
+
+**C 编译器**：完整版压缩包里带了 w64devkit（gcc），第一次运行时解压到 `%PUBLIC%\w64devkit-2.11`（约 750 MB，只解压一次；这个目录用纯英文路径，是因为编译器放在中文路径下链接会失败）。精简版不带，要自己装 gcc。查找顺序：`--cc 路径` → 环境变量 `OHMSEEK_CC` → 随包的 w64devkit → PATH 里的 `gcc` / `cc`。Linux、macOS 用系统的 `cc` 编成 .so（这条路径还没有实测）。
+
+**速度**：图腾柱 PFC 例子仿真 0.4 s（20 个工频周期、26000 个开关周期），在 i7-12700H 笔记本上仿真用时约 1.0~1.7 s，单线程；每次运行另有约 0.5 s 用来编译 C 控制代码。
+
+## 网表长什么样
+
+```
+V  Vin  vin 0 12
+GATE HS period=5u on=0.05u off=2.05u
+GATE LS period=5u on=2.15u off=4.95u
+M  Q1   vin sw gate=HS ron=10m vf=0.7 rd=5m coss=500p
+M  Q2   sw 0   gate=LS ron=10m vf=0.7 rd=5m coss=500p
+L  L1   sw vo  10u
+R  ESR  vo c   10m
+C  Co   c 0    100u
+R  RL   vo 0   2.5
+.probe iL = i(L1)
+.period 5u
+```
+
+元件有 `V`（直流 / 交流源）、`R`、`C`、`L`、`D`（二极管）、`S`（开关）、`M`（MOSFET：沟道 + 体二极管 + Coss）、`K`（理想多绕组变压器）、`GATE`（周期门极，或 `ext` 由控制器驱动）。数值后缀 `f p n u m k meg g`。完整语法在 `src/circuit.rs` 文件头，写错会报行号和原因。
+
+## 电路图从哪来
+
+图由 Ohmseek 解析后的网表生成，不是另画的一张图，所以看到的就是实际仿真的电路。元件摆在哪、线怎么走，写在网表旁边的同名 `.layout` 文件里（纯文本，格式见 `src/layout.rs`）。没有这个文件也能看，元件会自动排开，用节点名表示连接。布局和网表对不上时以网表为准：对不上的线不画，并在图上提示。
+
+## 命令行
+
+```
+ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H]
+             [--out 文件.csv] [--html 文件.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]
+```
+
+- `--pss`：直接求周期稳态，再记录 K 个周期，不用等它慢慢跑稳；
+- 不带 `--pss`：从初值瞬态跑到 `--tend`，只记录 `--from` 之后的部分；
+- 除了 CSV，还会写一个 `.meta.json`，里面有事件数、用时和收敛情况。没收敛时退出码是 2，不会当成正常结果；
+- 提示默认跟系统语言走，`--lang en` 或环境变量 `OHMSEEK_LANG=en` 换成英文。
+
+PFC 例子另有一个程序：
+
+```
+totem_pfc <网表> [--tend T] [--trace T0 T1] [--ctl 控制.c] [--cc 编译器] [--out 文件.csv] [--html 文件.html]
+```
+
+- `--trace T0 T1`：另记一段时间里每次开关动作的高分辨率波形（门极、电感电流等），网页上 C 变量对齐到真实的采样时刻；
+- `--ctl`、`--cc`：见上文「控制算法用 C 写」。
+
+## 为什么快
+
+两次开关动作之间，电路是线性的，状态有精确解 `x(t+h) = e^{A h} x(t)`，可以一步走到下一个事件。PWM 边沿时刻是已知的，直接排队；只有二极管导通和关断需要求根。开关组合的数量有限，每种组合的矩阵只算一次。时间用整数刻度，长时间仿真不累积误差。
+
+## 现在做不到的
+
+- 器件是理想开关加电阻、压降和固定的 Coss；没有非线性 Coss、反向恢复、磁芯饱和，也不直接算开关损耗；
+- 不能在图上编辑电路，改电路要改网表；自动排的图不好看，要好看得写 `.layout`；
+- 接口还会变，升级前请看版本说明。
+
+结果不能代替实物测试，尤其是涉及安全和高压的设计。
+
+## 许可证
+
+Copyright (C) 2026 宁波锐克尔电子有限公司
+
+Ohmseek 引擎（`src/`、`viewer/` 等）按 [AGPL-3.0-only](LICENSE) 发布。大白话（以许可证原文为准）：
+
+- 个人和公司都可以免费用，包括商业项目；你的电路、参数和仿真结果归你，不用公开；
+- 改了 Ohmseek 再发给别人，或者改了以后放到网上给人用，要按 AGPL-3.0-only 提供源码；
+- 想集成进闭源产品，请联系我们购买商业授权：<chenkenan@rkdianzi.com>。
+
+例子控制代码 `examples/totem_pfc.c` 和头文件 `examples/ohmseek_ctl.h` 按 [MIT](examples/LICENSE-MIT) 发布，和引擎的许可证分开：可以照着改、放进你自己的产品固件，不用公开你的固件源码，保留文件头的版权和许可声明即可。
+
+完整版压缩包里随附的 w64devkit 编译器是第三方软件，按它自己的许可证分发，见压缩包里的 `compiler/` 目录。
+
+「Ohmseek」名称和标识不在许可范围内。
+
+## 关于开发方式
+
+Ohmseek 的代码和文档在 AI 协助下完成，设计取舍和验收由人负责。正确性靠测试说话：解析解、独立实现的求解器和高精度计算的参照值都在测试里，`cargo test --release` 可以自己跑一遍。
+
+发现结果不对，欢迎提 Issue，附上网表和你认为正确的结果。

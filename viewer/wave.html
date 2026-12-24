@@ -1,0 +1,621 @@
+<!doctype html>
+<!-- Ohmseek 波形查看器 / waveform viewer. Copyright (C) 2026 宁波锐克尔电子有限公司. SPDX-License-Identifier: AGPL-3.0-only.
+     这条声明只针对查看器程序本身；页面里嵌入的网表、控制代码和仿真数据归各自作者所有。
+     This notice covers the viewer program only; any netlist, control code and simulation data embedded in the page belong to their authors. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ohmseek</title>
+<style>
+:root{--bg:#fff;--fg:#1b1f24;--mut:#667;--line:#dfe3e8;--panel:#f5f6f8;--cur:#c2410c;--on:#dc2626;--sel:#2563eb;--a:#e53935;--b:#1976d2}
+@media(prefers-color-scheme:dark){:root{--bg:#14171b;--fg:#e6e8eb;--mut:#9aa3ad;--line:#2c323a;--panel:#1c2026;--cur:#fb923c;--on:#f87171;--sel:#60a5fa;--a:#ff6b68;--b:#64b5f6}}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;user-select:none}
+header{display:flex;gap:8px;align-items:center;padding:6px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:15px;margin:0 8px 0 0}
+button,label.b{border:1px solid var(--line);background:var(--panel);color:inherit;border-radius:6px;padding:3px 10px;cursor:pointer;font:inherit}
+button[aria-pressed=true]{border-color:var(--sel);color:var(--sel)}
+button:disabled{opacity:.45;cursor:default}
+#ro{font-variant-numeric:tabular-nums;color:var(--mut);margin-left:auto;white-space:pre}
+main{flex:1;display:flex;min-height:0}
+aside{width:200px;overflow:auto;border-right:1px solid var(--line);padding:8px;background:var(--panel)}
+aside p{margin:0 4px 6px;color:var(--mut);font-size:12px}
+.sig{display:flex;gap:6px;align-items:center;padding:2px 4px;cursor:grab;white-space:nowrap;border-radius:4px}
+.sig:hover{background:var(--line)}
+.sig i,#ghost i{width:10px;height:10px;border-radius:2px;flex:none}
+.sig b{margin-left:auto;font-weight:400;font-variant-numeric:tabular-nums;color:var(--mut)}
+#right{flex:1;display:flex;flex-direction:column;min-width:0}
+#circ{flex:0 0 42%;position:relative;min-height:60px;overflow:hidden}
+#circ[hidden],#split[hidden]{display:none}
+#circ svg{width:100%;height:100%;display:block;cursor:grab}
+#split{height:7px;background:var(--panel);border:solid var(--line);border-width:1px 0;cursor:ns-resize;flex:none}
+#circ .w,#circ .s{fill:none;stroke:var(--fg);stroke-width:.13;stroke-linecap:round;stroke-linejoin:round}
+#circ .f{fill:var(--fg)}
+#circ text{fill:var(--fg);font-size:.95px}
+#circ .val{fill:var(--mut);font-size:.8px}
+#circ .cur{fill:var(--on);font-size:.8px}
+#circ .net{fill:var(--sel);font-size:.8px}
+#circ .hit{stroke:transparent;stroke-width:.9;fill:none;cursor:pointer}
+#circ .part{cursor:pointer}
+#circ .part:hover .s{stroke:var(--sel)}
+#circ .on .s{stroke:var(--on);stroke-width:.24}#circ .on .f{fill:var(--on)}
+#circ .off .s,#circ .off .f{opacity:.35}
+#circ .sel>.name{fill:var(--sel);font-weight:700}#circ .w.sel{stroke:var(--sel)}
+#warn{position:absolute;left:10px;bottom:6px;color:var(--cur);font-size:12px;white-space:pre-line;pointer-events:none}
+#code{flex:0 0 min(560px,46vw);display:flex;flex-direction:column;min-width:0}
+#code[hidden],#vsplit[hidden]{display:none}
+#vsplit{width:7px;background:var(--panel);border:solid var(--line);border-width:0 1px;cursor:ew-resize;flex:none}
+#tabs{display:flex;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#note{margin:0;padding:6px 10px;color:var(--mut);font-size:12px}
+#src{flex:1;overflow:auto;padding-bottom:12px;font:12.5px/1.55 Consolas,"SF Mono",Menlo,"Microsoft YaHei",monospace;counter-reset:n;user-select:text;cursor:text}
+#src div{white-space:pre;padding-right:12px;min-height:1.55em;width:max-content;min-width:100%}
+#src div::before{counter-increment:n;content:counter(n);display:inline-block;width:3em;margin-right:1em;text-align:right;color:var(--mut);opacity:.6}
+#src .cm{color:#5b7f5b}#src .kw{color:#8250df}#src .nu{color:#0550ae}#src .st{color:#a0522d}#src .gate{background:#f59e0b2e}
+#src .vn{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}#src .vn:hover{color:var(--sel)}#src .vn.on{color:var(--sel);font-weight:700;text-decoration-style:solid}
+#src div.hl{background:#2563eb33;transition:background .3s}
+#q{width:100%;margin:0 0 6px;padding:3px 6px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:inherit;font:inherit;font-size:12px}
+.grp{margin:6px 4px 2px;font-size:12px;font-weight:600;color:var(--mut);cursor:pointer}.grp::before{content:"▾ "}.grp.shut::before{content:"▸ "}
+.sig u{text-decoration:none;color:var(--mut);font-size:11px}
+#src [data-v]:not([data-v=""])::after{content:attr(data-v);position:sticky;right:6px;margin-left:1em;padding:0 6px;border-radius:4px;background:var(--cur);color:var(--bg);font-weight:600}
+#when{margin:0;padding:0 10px 6px;color:var(--cur);font-size:12px;font-variant-numeric:tabular-nums}#when:empty{display:none}
+@media(prefers-color-scheme:dark){#src .cm{color:#8fb98f}#src .kw{color:#c39bff}#src .nu{color:#7cc0ff}}
+#ov{height:46px;flex:none;width:100%;cursor:pointer;touch-action:none;border-bottom:1px solid var(--line)}
+#plot{flex:1;position:relative;min-width:0;min-height:0}
+#cv{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
+#ghost{position:fixed;display:none;gap:6px;align-items:center;padding:2px 8px;background:var(--panel);border:1px solid var(--sel);border-radius:6px;pointer-events:none;z-index:9}
+#help{position:fixed;right:12px;top:48px;width:min(430px,90vw);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 16px;z-index:8;box-shadow:0 4px 18px #0003;max-height:calc(100vh - 60px);overflow:auto}
+#help[hidden],#help dl[hidden],#help p[hidden]{display:none}
+#help .lic{margin:8px 0 0;padding-top:6px;border-top:1px solid var(--line);color:var(--mut);font-size:12px}
+#help dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0}#help dt{font-weight:600}#help dd{margin:0}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Ohmseek</h1>
+  <label class="b"><span data-t="open"></span><input id="file" type="file" accept=".csv" hidden></label>
+  <button id="play" data-t="play"></button>
+  <button id="ab" aria-pressed="false" data-t="ab"></button>
+  <button id="back" disabled data-t="back"></button>
+  <button id="reset" data-t="reset"></button>
+  <button id="tog" aria-pressed="true" hidden data-t="tog"></button>
+  <button id="cb" aria-pressed="false" hidden data-t="code"></button>
+  <button id="hb" aria-pressed="false" data-t="help"></button>
+  <button id="lang"></button>
+  <span id="ro"></span>
+</header>
+<div id="help" hidden><dl data-l="zh">
+<dt>单击波形</dt><dd>把时刻定在这里，电路图跟着变</dd>
+<dt>横着拖</dt><dd>框选一段时间放大</dd>
+<dt>竖着拖</dt><dd>框选一段幅值放大</dd>
+<dt>滚轮</dt><dd>缩放时间；鼠标在左边刻度上时缩放幅值</dd>
+<dt>Shift 或右键拖</dt><dd>平移</dd>
+<dt>双击</dt><dd>显示全部；双击左边刻度只恢复这一条的幅值</dd>
+<dt>拖信号</dt><dd>从左边列表、电路图或波形名称拖到波形区：拖到一条波形上是叠在一起，拖到两条之间是单独一条，拖出去是去掉</dd>
+<dt>A/B 测量</dt><dd>拖动两条线，读时间差和数值差</dd>
+<dt>电路图</dt><dd>红色在导通，淡色已关断；点元件看电流，点导线看电压；滚轮缩放，拖空白处平移</dd>
+<dt>控制算法</dt><dd>看这次仿真用的控制代码和网表；行尾是所选时刻各变量的值；拖中间的竖条调宽窄</dd>
+<dt>C 变量</dt><dd>控制代码登记表里的变量，只在控制时刻更新，画成阶梯；点代码里带下划线的变量名加进或去掉波形，点波形名字跳到算出它的那行代码；单位不同的叠在一格时各用各的纵轴（颜色对应）</dd>
+<dt>搜索</dt><dd>左上角输入名字或单位筛选信号；点分组标题收起或展开</dd>
+<dt>← →</dt><dd>逐个数据点移动时刻；空格播放</dd>
+</dl><dl data-l="en">
+<dt>Click waveform</dt><dd>Set the time; the schematic follows</dd>
+<dt>Drag sideways</dt><dd>Select a time span to zoom in</dd>
+<dt>Drag vertically</dt><dd>Select an amplitude span to zoom in</dd>
+<dt>Wheel</dt><dd>Zoom time; over the left axis it zooms amplitude</dd>
+<dt>Shift or right drag</dt><dd>Pan</dd>
+<dt>Double-click</dt><dd>Show all; on the left axis it only resets that track</dd>
+<dt>Drag a signal</dt><dd>From the list, the schematic or a trace name to the plot: onto a track to overlay, between tracks for its own track, outside to remove</dd>
+<dt>A/B cursors</dt><dd>Drag the two lines to read time and value differences</dd>
+<dt>Schematic</dt><dd>Red is conducting, faded is off; click a part for its current, a wire for its voltage; wheel zooms, drag empty space to pan</dd>
+<dt>Control</dt><dd>The control code and netlist used in this run, with variable values at the selected time; drag the divider to resize</dd>
+<dt>C variables</dt><dd>Variables from the table in the control code; they change only at control steps and are drawn as steps. Click an underlined name in the code to add or remove its waveform, click a waveform name to jump to the line that computes it. Signals with different units in one track each get their own axis (matching colour)</dd>
+<dt>Search</dt><dd>Type a name or unit at the top left to filter signals; click a group title to fold it</dd>
+<dt>← →</dt><dd>Step through data points; Space plays</dd>
+</dl><p class="lic" data-l="zh">查看器：Ohmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布。本页里的网表、控制代码和仿真数据归各自作者所有，不在这条声明里。</p>
+<p class="lic" data-l="en">Viewer: Ohmseek, free software under AGPL-3.0-only (copyright holder: see the README). The netlist, control code and simulation data in this page belong to their authors and are not covered by this notice.</p></div>
+<main>
+  <aside><p data-t="list"></p><input id="q" type="search" autocomplete="off"><div id="list"></div></aside>
+  <div id="right">
+    <div id="circ" hidden><div id="warn"></div></div><div id="split" hidden></div>
+    <canvas id="ov"></canvas>
+    <div id="plot"><canvas id="cv"></canvas></div>
+  </div>
+  <div id="vsplit" hidden></div>
+  <section id="code" hidden><nav id="tabs"></nav><p id="note"></p><p id="when"></p><div id="src"></div></section>
+</main>
+<div id="ghost"><i></i><span></span></div>
+<script>
+"use strict";
+const EMBED = /*OHMSEEK_DATA*/null;
+const COLORS = ["#2563eb","#dc2626","#059669","#d97706","#7c3aed","#0891b2","#db2777","#65a30d","#64748b","#ea580c"];
+const $ = id => document.getElementById(id), cv = $("cv"), g = cv.getContext("2d"), ov = $("ov"), og = ov.getContext("2d");
+// T 时间；S 全部信号；tracks 波形区从上到下 {sigs, y}（y = null 自动量程）；view 时间范围；cur 当前时刻；AB 测量线
+let T = new Float64Array(0), S = [], tracks = [], view = [0, 1], cur = 0, AB = null, hist = [];
+// 界面文字：电路图数据里的提示和标题也是 [中文, 英文]
+const TXT = {
+  zh: { open: "打开 CSV", play: "播放", pause: "暂停", ab: "A/B 测量", back: "上一视图", reset: "显示全部", tog: "电路图", help: "操作说明", code: "控制算法", closed: "这次仿真用的控制算法（C 代码）原样显示，每次运行时现编现载。带下划线的变量名点一下就加进波形。", open_loop: "这个例子没有控制算法：门极按固定时序开环驱动，时序就是网表里标出来的 GATE 行。", net: "这次仿真用的网表。", when: "行尾数值取自 t = {} 的那次控制计算，保持到下一次；点波形换时刻。", list: "勾选，或拖到波形区", over: "总览", gnd: "地", drag: "把左边的信号拖到这里", empty: "打开一个 Ohmseek 输出的 CSV", other: "English", find: "搜索名字或单位", gc: "C 变量", gp: "探针", gv: "电压 v(…)", gi: "电流 i(…)", gs: "开关和门极", line: "第 {} 行", none: "没有匹配的信号" },
+  en: { open: "Open CSV", play: "Play", pause: "Pause", ab: "A/B cursors", back: "Previous view", reset: "Show all", tog: "Schematic", help: "Help", code: "Control", closed: "The control algorithm (C code) used in this run, shown unchanged; it is compiled and loaded at each run. Click an underlined variable name to add its waveform.", open_loop: "No control algorithm here: the gates run open loop on fixed timing, given by the highlighted GATE lines of the netlist.", net: "The netlist used in this run.", when: "Values at line ends are from the control step at t = {} and hold until the next one; click a waveform to change the time.", list: "Tick, or drag to the plot", over: "Overview", gnd: "GND", drag: "Drag a signal from the list to here", empty: "Open a CSV written by Ohmseek", other: "中文", find: "Search name or unit", gc: "C variables", gp: "Probes", gv: "Voltages v(…)", gi: "Currents i(…)", gs: "Switches and gates", line: "line {}", none: "No matching signal" },
+};
+let lang = (() => { try { const l = localStorage.getItem("ohmseek.lang"); if (TXT[l]) return l; } catch { /* 有的浏览器不让本地文件用存储 */ } return /^zh/i.test(navigator.language) ? "zh" : "en"; })();
+let titles = ["Ohmseek", "Ohmseek"], warns = [], run = false, SRC = [], tab = 0, CTL = null, MARK = [];
+const tx = k => TXT[lang][k], pickL = a => a[lang === "zh" ? 0 : 1];
+function words() {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.querySelectorAll("[data-t]").forEach(e => { e.textContent = tx(e.dataset.t); });
+  document.querySelectorAll("[data-l]").forEach(e => { e.hidden = e.dataset.l !== lang; });
+  $("play").textContent = tx(run ? "pause" : "play"); $("lang").textContent = tx("other"); $("q").placeholder = tx("find");
+  for (const s of S) if (s.row) s.row.title = s.c && s.line ? `${SRC.find(f => f.c).n} ${tx("line").replace("{}", s.line)}` : "";
+  const t = pickL(titles); $("title").textContent = t; document.title = t === "Ohmseek" ? t : t + " - Ohmseek";
+  $("warn").textContent = warns.map(pickL).join("\n");
+  if (SRC.length) $("note").textContent = tx(SRC[tab].c ? "closed" : SRC.some(s => s.c) ? "net" : "open_loop");
+}
+const M = { l: 64, r: 30, t: 6, b: 24 }, GAP = 8;
+
+// ---- 数据 ----
+function parse(csv) {
+  const lines = csv.split(/\r?\n/).filter(l => l.length), cols = []; let buf = "";
+  // 列名里可能有逗号，例如 v(a,b)
+  for (const n of lines[0].split(",")) { buf = buf ? buf + "," + n : n; if (buf.split("(").length === buf.split(")").length) { cols.push(buf); buf = ""; } }
+  const n = lines.length - 1, data = cols.map(() => new Float64Array(n));
+  for (let i = 0; i < n; i++) { const f = lines[i + 1].split(","); for (let k = 0; k < cols.length; k++) data[k][i] = +f[k]; }
+  return { cols, data };
+}
+// 单位：v(…) 是 V，i(…) 是 A；.probe 命名探针看表达式（全是电压或全是电流才定得了）；C 变量用登记表里写的
+function unitsOf() {
+  const m = new Map(), net = SRC.find(s => !s.c);
+  if (net) for (const l of net.t.split("\n")) {
+    const q = l.match(/^\s*\.probe\s+(\S+)\s*=\s*(.+)$/i); if (!q) continue;
+    const terms = q[2].replace(/;.*/, "").match(/\b[vi]\(/gi) || [], k = new Set(terms.map(x => x[0].toLowerCase()));
+    m.set(q[1], k.size === 1 ? (k.has("v") ? "V" : "A") : "");
+  }
+  return n => /^v\(/.test(n) ? "V" : /^i\(/.test(n) ? "A" : m.get(n) ?? "";
+}
+// C 变量在代码里的行号：先找算出它的行（//=），再找采样它的行（//<），最后是登记表里写它名字的那行
+function varLines(text, names) {
+  const L = text.split("\n"), r = new Map(), at = (re, n) => L.findIndex(l => !/^\s*\/\//.test(l) && re.test(l) && (l.match(MK) ? each(l.match(MK)[2]).some(([x]) => x === n) : true));
+  for (const n of names) {
+    let i = at(/\/\/=/, n); if (i < 0) i = at(/\/\/</, n);
+    if (i < 0) i = L.findIndex(l => /OHMSEEK_(FLOAT|DOUBLE)\s*\(/.test(l) && l.includes(`"${n}"`));
+    if (i >= 0) r.set(n, i + 1);
+  }
+  return r;
+}
+const groupOf = s => s.c ? "gc" : /^v\(/.test(s.name) ? "gv" : /^i\(/.test(s.name) ? "gi" : /^[sg]\(/.test(s.name) ? "gs" : "gp";
+function load(title, csv) {
+  const { cols, data } = parse(csv);
+  T = data[0]; S = []; tracks = []; hist = []; AB = null; $("back").disabled = true;
+  const unit = unitsOf();
+  cols.forEach((name, k) => { if (k && name !== "kind" && name !== "ev") S.push({ name, v: data[k], T, unit: unit(name) }); });
+  // C 变量：每次控制计算一个值，保持到下一次（阶梯）。看开关细节时主波形表是逐次开关动作的，C 变量用自己的采样时刻，不重采样
+  const cs = SRC.find(s => s.c), smp = cs && (cs.s ? parse(cs.s) : { cols, data });
+  CTL = smp ? { T: smp.data[0], v: new Map(smp.cols.map((n, k) => [n, smp.data[k]])) } : null;
+  if (cs) {
+    const vs = cs.v || [], ln = varLines(cs.t, vs.map(x => x[0]));
+    for (const [n, u] of vs) {
+      const v = CTL.v.get(n); if (!v) continue;
+      let s = S.find(q => q.name === n);
+      if (!s) { s = { name: n, v, T: CTL.T }; S.push(s); }
+      Object.assign(s, { hold: true, c: true, unit: u, line: ln.get(n) });
+    }
+  }
+  S.sort((a, b) => a.name.includes("(") - b.name.includes("("));
+  S.forEach((s, i) => { s.color = COLORS[i % COLORS.length]; });
+  const named = S.filter(s => !s.name.includes("("));
+  tracks = (named.length ? named.slice(0, 6) : S.slice(0, 4)).map(s => ({ sigs: [s], y: null }));
+  titles = title; restoreTracks();
+  view = [T[0], T[T.length - 1]]; cur = T[0];
+  const L = $("list"); L.textContent = ""; $("q").value = "";
+  for (const g of ["gc", "gp", "gv", "gi", "gs"]) {
+    const mine = S.filter(s => groupOf(s) === g); if (!mine.length) continue;
+    const h = document.createElement("div"), box = document.createElement("div");
+    h.className = "grp"; h.dataset.t = g; h.dataset.g = g; box.className = "gbox"; L.append(h, box);
+    h.onclick = () => { h.classList.toggle("shut"); box.hidden = h.classList.contains("shut"); };
+    for (const s of mine) {
+      const d = document.createElement("div"), c = document.createElement("input"), i = document.createElement("i"), t = document.createElement("span"), u = document.createElement("u");
+      d.className = "sig"; c.type = "checkbox"; s.box = c; s.row = d; s.out = document.createElement("b");
+      i.style.background = s.color; t.textContent = s.name; u.textContent = s.unit ? `[${s.unit}]` : ""; d.append(c, i, t, u, s.out); box.append(d);
+      c.onchange = () => toggle(s);
+      d.addEventListener("pointerdown", e => { if (e.target !== c && e.button === 0) { e.preventDefault(); grab(e, s, () => toggle(s)); } });
+    }
+  }
+  const none = document.createElement("p"); none.dataset.t = "none"; none.id = "none"; none.hidden = true; L.append(none);
+  words(); draw();
+}
+// 搜索：名字或单位里含有输入的字（不分大小写）
+$("q").addEventListener("input", () => {
+  const q = $("q").value.trim().toLowerCase(); let any = false;
+  for (const s of S) { const ok = !q || s.name.toLowerCase().includes(q) || (s.unit || "").toLowerCase() === q; s.row.hidden = !ok; any ||= ok; }
+  document.querySelectorAll("#list .gbox").forEach(b => { const h = b.previousElementSibling, has = [...b.children].some(r => !r.hidden); h.hidden = !has; b.hidden = !has || (!q && h.classList.contains("shut")); });
+  $("none").hidden = any;
+});
+// 选了哪些通道、怎么分格：按页面（标题 + 信号表）记在浏览器里
+function trackKey() { let h = 0; for (const c of titles[1] + "|" + S.map(s => s.name).join(",")) h = (h * 31 + c.charCodeAt(0)) | 0; return "ohmseek.tracks." + (h >>> 0).toString(36); }
+function saveTracks() { try { localStorage.setItem(trackKey(), JSON.stringify(tracks.map(t => t.sigs.map(s => s.name)))); } catch { /* 记不住就算了 */ } }
+function restoreTracks() {
+  try {
+    const a = JSON.parse(localStorage.getItem(trackKey()) || "null"); if (!Array.isArray(a)) return;
+    const r = a.map(g => ({ sigs: (Array.isArray(g) ? g : []).map(col).filter(Boolean), y: null })).filter(t => t.sigs.length);
+    if (r.length) tracks = r;
+  } catch { /* 存的东西坏了就用默认 */ }
+}
+// 控制代码行尾的标记：//= 名字[单位] 是这一行算出的，//< 是采样来的
+const MK = /\/\/([=<])\s*(.+)$/, each = q => [...q.matchAll(/([A-Za-z_]\w*)(?:\[([^\]]*)\])?/g)].map(m => [m[1], m[2] || ""]);
+function marks(text) { const r = new Map(); for (const l of text.split("\n")) { const m = /^\s*\/\//.test(l) ? null : l.match(MK); if (m) for (const [n] of each(m[2])) r.set(n, m[1] === "="); } return r; }
+// 时刻 t 之前（含）最近一次控制计算的下标；表里的时刻只有 9 位小数，留半个末位
+function lastStep(t) { const A = CTL.T; let a = 0, b = A.length; t += 6e-10; while (a < b) { const m = (a + b) >> 1; A[m] <= t ? a = m + 1 : b = m; } return Math.max(0, a - 1); }
+const col = n => S.find(s => s.name === n), shown = s => tracks.some(t => t.sigs.includes(s));
+function drop(s) { tracks.forEach(t => { if (t.sigs.includes(s)) { t.sigs = t.sigs.filter(x => x !== s); t.y = null; } }); tracks = tracks.filter(t => t.sigs.length); }
+function toggle(s) { if (shown(s)) drop(s); else tracks.push({ sigs: [s], y: null }); draw(); }
+function eng(x, d = 4) {
+  if (!isFinite(x)) return "";
+  if (Math.abs(x) < 1e-15) return "0";
+  const e = Math.max(-5, Math.min(3, Math.floor(Math.log10(Math.abs(x)) / 3 + 1e-9)));
+  return +(x / 10 ** (3 * e)).toPrecision(d) + ["f", "p", "n", "µ", "m", "", "k", "M", "G"][e + 5];
+}
+// 第一个 A[i] >= t 的下标（A 默认是主时间轴）
+function lower(t, A = T) { let a = 0, b = A.length; while (a < b) { const m = (a + b) >> 1; A[m] < t ? a = m + 1 : b = m; } return a; }
+// 线性插值；开关量取前一个点；C 变量（阶梯）取 t 之前（含）最近一次控制计算，表里时刻只有 9 位小数，留半个末位
+function value(s, t) {
+  const A = s.T;
+  if (s.hold) return s.v[Math.max(0, lower(t + 6e-10, A) - 1)];
+  const i = Math.min(A.length - 1, lower(t, A)), j = Math.max(0, i - 1), d = A[i] - A[j];
+  if (/^[sg]\(/.test(s.name)) return s.v[A[i] === t ? i : j];
+  return d > 0 ? s.v[j] + (s.v[i] - s.v[j]) * Math.min(1, Math.max(0, (t - A[j]) / d)) : s.v[i];
+}
+// 信号在时间段 [a, b] 里要画的下标范围（两头各多带一个点）
+const span = (s, a, b) => [Math.max(0, lower(a, s.T) - 1), Math.min(s.T.length - 1, lower(b, s.T))];
+function ticks(a, b, n) {
+  const raw = (b - a) / n, p = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 2.5, 5, 10].find(k => k * p >= raw * (1 - 1e-9)) * p, r = [];
+  for (let k = Math.ceil(a / st - 1e-9); k * st <= b; k++) r.push(k * st);
+  return r;
+}
+
+// ---- 画波形 ----
+const css = () => { const c = getComputedStyle(document.documentElement); return k => c.getPropertyValue(k).trim(); };
+function fit(c, x) { const W = c.clientWidth, H = c.clientHeight, d = devicePixelRatio || 1; c.width = W * d; c.height = H * d; x.setTransform(d, 0, 0, d, 0, 0); return [W, H]; }
+// 一条折线；点比像素多时每列画最小到最大，尖峰不会漏
+// C 变量（hold）画成阶梯：先横着保持到下一拍再竖着跳，最后一拍保持到时间轴末尾
+function trace(x, s, X, Y, i0, i1, pw) {
+  const A = s.T; x.beginPath();
+  if (i1 - i0 < pw * 4) for (let i = i0; i <= i1; i++) { if (s.hold && i > i0) x.lineTo(X(A[i]), Y(s.v[i - 1])); x.lineTo(X(A[i]), Y(s.v[i])); }
+  else for (let i = i0; i <= i1;) { const p = Math.floor(X(A[i])); let a = Infinity, b = -Infinity; while (i <= i1 && Math.floor(X(A[i])) === p) { const v = s.v[i++]; if (v < a) a = v; if (v > b) b = v; } x.lineTo(p + .5, Y(a)); x.lineTo(p + .5, Y(b)); }
+  if (s.hold && i1 >= 0 && A[i1] < T[T.length - 1]) x.lineTo(X(T[T.length - 1]), Y(s.v[i1]));
+  x.stroke();
+}
+// 幅值范围：各信号只看时间段 [a, b] 里的点
+function range(sigs, a, b) {
+  let lo = Infinity, hi = -Infinity;
+  for (const s of sigs) { const [i0, i1] = span(s, a, b); for (let i = i0; i <= i1; i++) { const v = s.v[i]; if (v < lo) lo = v; if (v > hi) hi = v; } }
+  const pad = (hi - lo) * .06 || Math.abs(hi) * .05 || 1; return [lo - pad, hi + pad];
+}
+let geo = null; // 上一次画出来的几何，命中判断用
+function draw() {
+  for (const s of S) if (s.box) s.box.checked = shown(s);
+  plot(); overview(); paint();
+  document.querySelectorAll("#src .vn").forEach(e => { const s = col(e.dataset.n); e.classList.toggle("on", !!s && shown(s)); });
+  const now = JSON.stringify(tracks.map(t => t.sigs.map(s => s.name))); if (now !== saved) { saved = now; saveTracks(); }
+}
+let saved = "";
+// 从波形名字跳到代码：打开「控制算法」面板，滚到算出这个 C 变量的那行，闪一下
+function reveal(s) {
+  const k = SRC.findIndex(f => f.c); if (!s.c || !s.line || k < 0) return;
+  if ($("code").hidden) $("cb").click();
+  if (tab !== k) showSrc(k);
+  const d = $("src").children[s.line - 1]; if (!d) return;
+  d.scrollIntoView({ block: "center" }); d.classList.add("hl"); setTimeout(() => d.classList.remove("hl"), 1500);
+}
+function plot() {
+  const [W, H] = fit(cv, g), C = css(); g.font = "12px system-ui"; g.lineWidth = 1; geo = null;
+  if (!T.length || !tracks.length) { g.fillStyle = C("--mut"); g.fillText(tx(T.length ? "drag" : "empty"), M.l, 40); return; }
+  const [a, b] = view, pw = W - M.l - M.r, h = (H - M.t - M.b) / tracks.length, X = t => M.l + (t - a) / (b - a) * pw;
+  geo = { W, H, pw, h, X, chips: [], tr: [] };
+  g.textAlign = "center";
+  for (const t of ticks(a, b, Math.max(3, pw / 110))) { g.strokeStyle = C("--line"); g.beginPath(); g.moveTo(X(t), M.t); g.lineTo(X(t), H - M.b); g.stroke(); g.fillStyle = C("--mut"); g.fillText(eng(t, 7) + "s", X(t), H - 7); }
+  tracks.forEach((tr, k) => {
+    // 一格里单位相同、幅值相近：共用纵轴；单位不同，或这段时间里幅值差 20 倍以上（如 Vbus 和 err_v）：各信号按自己的幅值范围归一化到 0..1，
+    // 纵轴刻度按各自颜色标（第一个在左，第二个在右）。两种画法切换时纵向缩放复位（坐标含义变了）
+    const as = tr.sigs.map(s => { const [p, q] = range([s], a, b); return q - p; });
+    const mixed = new Set(tr.sigs.map(s => s.unit)).size > 1 || Math.max(...as) > 20 * Math.min(...as);
+    if (tr.mx !== undefined && tr.mx !== mixed) tr.y = null; tr.mx = mixed;
+    const yt = M.t + k * h, y0 = yt + 20, y1 = yt + h - GAP, [lo, hi] = tr.y || (mixed ? [-0.04, 1.04] : range(tr.sigs, a, b)), Y = v => y1 - (v - lo) / (hi - lo) * (y1 - y0);
+    const own = new Map(tr.sigs.map(s => { const [p, q] = range([s], a, b); return [s, mixed ? v => Y((v - p) / (q - p)) : Y]; }));
+    geo.tr.push({ y0, y1, lo, hi, Y, mixed });
+    const grid = (s, side) => { // s = null：共用纵轴
+      const [p, q] = s ? range([s], a, b) : [0, 1], A = s ? p + lo * (q - p) : lo, B = s ? p + hi * (q - p) : hi, YY = s ? own.get(s) : Y;
+      const ty = ticks(A, B, Math.max(3, h / 32)), dg = v => Math.min(9, Math.max(4, Math.ceil(Math.log10(Math.abs(v) / ((ty[1] - ty[0]) || 1) + 1)) + 2));
+      for (const v of ty) {
+        if (side === 0) { g.strokeStyle = C("--line"); g.beginPath(); g.moveTo(M.l, YY(v)); g.lineTo(W - M.r, YY(v)); g.stroke(); }
+        if (YY(v) < y0 - 4 || YY(v) > y1 + 4) continue;
+        const t = eng(v, dg(v)); g.fillStyle = s ? s.color : C("--mut");
+        if (side === 0) { g.textAlign = "right"; g.fillText(t, M.l - 6, YY(v) + 4); }
+        else { g.textAlign = "right"; const w = g.measureText(t).width + 6; g.globalAlpha = .85; g.fillStyle = C("--bg"); g.fillRect(W - M.r - w - 2, YY(v) - 8, w, 14); g.globalAlpha = 1; g.fillStyle = s.color; g.fillText(t, W - M.r - 5, YY(v) + 4); }
+      }
+    };
+    grid(mixed ? tr.sigs[0] : null, 0);
+    g.save(); g.beginPath(); g.rect(M.l, yt, pw, y1 - yt); g.clip(); g.lineWidth = 1.5; g.lineJoin = "round";
+    for (const s of tr.sigs) { g.strokeStyle = s.color; const [i0, i1] = span(s, a, b); trace(g, s, X, own.get(s), i0, i1, pw); }
+    if (mixed) grid(tr.sigs[1], 1);
+    g.restore(); g.lineWidth = 1; g.textAlign = "left";
+    let cx = M.l + 4;
+    for (const s of tr.sigs) {
+      const nm = s.name + (s.unit ? ` [${s.unit}]` : "") + (s.c && s.line ? " ·L" + s.line : "");
+      const txt = nm + (AB ? `  A ${eng(value(s, AB[0]))}  B ${eng(value(s, AB[1]))}  Δ ${eng(value(s, AB[1]) - value(s, AB[0]))}` : "  " + eng(value(s, cur))), w = g.measureText(txt).width + 10;
+      g.globalAlpha = .88; g.fillStyle = C("--bg"); g.fillRect(cx, yt + 1, w, 17); g.globalAlpha = 1;
+      g.fillStyle = s.color; g.fillText(txt, cx + 5, yt + 14); geo.chips.push({ s, x: cx, y: yt + 1, w, h: 17 }); cx += w + 4;
+    }
+  });
+  const vline = (t, c, name) => { if (t < a || t > b) return; g.strokeStyle = g.fillStyle = C(c); g.beginPath(); g.moveTo(X(t), M.t); g.lineTo(X(t), H - M.b); g.stroke(); if (name) { g.fillRect(X(t) - 8, H - M.b - 16, 16, 16); g.fillStyle = "#fff"; g.textAlign = "center"; g.fillText(name, X(t), H - M.b - 4); } };
+  vline(cur, "--cur"); if (AB) { vline(AB[0], "--a", "A"); vline(AB[1], "--b", "B"); }
+  if (sel) { // 框选
+    g.fillStyle = C("--sel"); g.globalAlpha = .16;
+    if (sel.axis === "x") g.fillRect(Math.min(sel.x, sel.x1), M.t, Math.abs(sel.x1 - sel.x), H - M.t - M.b);
+    if (sel.axis === "y") g.fillRect(M.l, Math.min(sel.y, sel.y1), pw, Math.abs(sel.y1 - sel.y));
+    g.globalAlpha = 1;
+  }
+  if (target) { // 拖放落点
+    g.strokeStyle = g.fillStyle = C("--sel"); const y0 = M.t + target.k * h;
+    if (target.into) { g.globalAlpha = .12; g.fillRect(M.l, y0, pw, h - GAP); g.globalAlpha = 1; g.lineWidth = 2; g.strokeRect(M.l, y0, pw, h - GAP); } else g.fillRect(M.l, y0 - GAP / 2 - 2, pw, 4);
+    g.lineWidth = 1;
+  }
+  $("ro").textContent = "t = " + eng(cur, 7) + "s" + (AB ? `   Δt = ${eng(AB[1] - AB[0], 5)}s   1/Δt = ${eng(1 / Math.abs(AB[1] - AB[0]), 5)}Hz` : "");
+}
+// 总览：全程波形 + 当前窗口，窗口可以拖
+function overview() {
+  const [W, H] = fit(ov, og), C = css(); if (!T.length || !tracks.length) return;
+  const s = tracks[0].sigs[0], A = T[0], B = T[T.length - 1], pw = W - M.l - M.r, X = t => M.l + (t - A) / (B - A) * pw, [lo, hi] = range([s], A, B);
+  og.strokeStyle = s.color; og.globalAlpha = .75; trace(og, s, X, v => H - 5 - (v - lo) / (hi - lo) * (H - 10), 0, s.T.length - 1, pw); og.globalAlpha = 1;
+  og.fillStyle = og.strokeStyle = C("--sel"); og.globalAlpha = .15; og.fillRect(X(view[0]), 1, Math.max(3, X(view[1]) - X(view[0])), H - 2); og.globalAlpha = 1; og.strokeRect(X(view[0]), 1.5, Math.max(3, X(view[1]) - X(view[0])), H - 3);
+  og.strokeStyle = C("--cur"); og.beginPath(); og.moveTo(X(cur), 1); og.lineTo(X(cur), H - 1); og.stroke();
+  og.fillStyle = C("--mut"); og.font = "12px system-ui"; og.fillText(tx("over"), 8, H / 2 + 4);
+}
+
+// ---- 视图 ----
+const full = () => [T[0], T[T.length - 1]];
+function setView(a, b) {
+  const [A, B] = full(), w = Math.min(B - A, Math.max(b - a, (B - A) * 1e-7)); a = Math.min(Math.max(a, A), B - w); view = [a, a + w]; draw();
+}
+function remember() { hist.push({ v: [...view], y: tracks.map(t => [t, t.y]) }); if (hist.length > 50) hist.shift(); $("back").disabled = false; }
+$("back").onclick = () => { const h = hist.pop(); if (!h) return; h.y.forEach(([t, y]) => { t.y = y; }); $("back").disabled = !hist.length; setView(...h.v); };
+const all = () => { if (!T.length) return; remember(); tracks.forEach(t => { t.y = null; }); setView(...full()); };
+$("reset").onclick = all;
+const tAt = x => Math.min(view[1], Math.max(view[0], view[0] + (x - M.l) / geo.pw * (view[1] - view[0])));
+const trackAt = y => geo ? Math.max(0, Math.min(tracks.length - 1, Math.floor((y - M.t) / geo.h))) : 0;
+const near = x => { // 光标附近的竖线：A、B 优先
+  if (!geo) return null;
+  const c = AB ? [["a", AB[0]], ["b", AB[1]], ["cur", cur]] : [["cur", cur]];
+  const hit = c.map(([k, t]) => [k, Math.abs(geo.X(t) - x)]).filter(e => e[1] < 6).sort((p, q) => p[1] - q[1])[0]; return hit ? hit[0] : null;
+};
+const chipAt = (x, y) => geo && geo.chips.find(c => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h);
+let sel = null, act = null;
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("wheel", e => {
+  if (!geo) return; e.preventDefault(); const k = e.deltaY > 0 ? 1.25 : .8;
+  if (e.offsetX < M.l) { const i = trackAt(e.offsetY), r = geo.tr[i], v = r.lo + (r.y1 - e.offsetY) / (r.y1 - r.y0) * (r.hi - r.lo); tracks[i].y = [v - (v - r.lo) * k, v + (r.hi - v) * k]; draw(); }
+  else { const t = tAt(e.offsetX); setView(t - (t - view[0]) * k, t + (view[1] - t) * k); }
+}, { passive: false });
+cv.addEventListener("pointerdown", e => {
+  if (!geo) return; const x = e.offsetX, y = e.offsetY;
+  if (e.button === 0 && !e.shiftKey) {
+    const c = chipAt(x, y); if (c) { e.preventDefault(); grab(e, c.s, () => reveal(c.s), true); return; }
+    const l = near(x); act = l ? { line: l } : x >= M.l ? { box: 1 } : null; if (act && act.box) sel = { x, y, x1: x, y1: y, axis: null, k: trackAt(y) };
+  } else act = { pan: x, v: [...view] };
+  if (act) cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener("pointermove", e => {
+  if (!geo) return; const x = e.offsetX, y = e.offsetY;
+  if (!act) { cv.style.cursor = chipAt(x, y) ? "grab" : near(x) ? "ew-resize" : x < M.l ? "ns-resize" : "crosshair"; return; }
+  if (act.line) { const t = tAt(x); if (act.line === "cur") cur = t; else AB[act.line === "a" ? 0 : 1] = t; draw(); }
+  else if (act.pan !== undefined) { const d = (x - act.pan) / geo.pw * (act.v[1] - act.v[0]); setView(act.v[0] - d, act.v[1] - d); }
+  else if (sel) {
+    if (!sel.axis && Math.max(Math.abs(x - sel.x), Math.abs(y - sel.y)) >= 6) sel.axis = Math.abs(y - sel.y) > Math.abs(x - sel.x) ? "y" : "x";
+    const r = geo.tr[sel.k]; sel.x1 = Math.min(geo.W - M.r, Math.max(M.l, x)); sel.y1 = Math.min(r.y1, Math.max(r.y0, y)); if (sel.axis) plot();
+  }
+});
+const done = (e, ok) => {
+  const s = sel, a = act; sel = act = null; if (!a || !geo) return;
+  if (s && ok) {
+    if (!s.axis) cur = tAt(s.x);
+    else if (s.axis === "x" && Math.abs(s.x1 - s.x) >= 6) { remember(); const p = [tAt(s.x), tAt(s.x1)].sort((m, n) => m - n); setView(...p); return; }
+    else if (s.axis === "y" && Math.abs(s.y1 - s.y) >= 6) { remember(); const r = geo.tr[s.k], v = q => r.lo + (r.y1 - q) / (r.y1 - r.y0) * (r.hi - r.lo); tracks[s.k].y = [v(Math.max(s.y, s.y1)), v(Math.min(s.y, s.y1))]; }
+  }
+  draw();
+};
+cv.addEventListener("pointerup", e => done(e, true)); cv.addEventListener("pointercancel", e => done(e, false));
+cv.addEventListener("dblclick", e => { if (!geo) return; if (e.offsetX < M.l) { tracks[trackAt(e.offsetY)].y = null; draw(); } else all(); });
+let od = null;
+const oT = x => T[0] + (x - M.l) / (ov.clientWidth - M.l - M.r) * (T[T.length - 1] - T[0]);
+ov.addEventListener("pointerdown", e => { if (!T.length) return; const t = oT(e.offsetX), w = view[1] - view[0]; if (t < view[0] || t > view[1]) setView(t - w / 2, t + w / 2); od = t - view[0]; ov.setPointerCapture(e.pointerId); });
+ov.addEventListener("pointermove", e => { if (od === null) return; const w = view[1] - view[0], t = oT(e.offsetX) - od; setView(t, t + w); });
+ov.addEventListener("pointerup", () => { od = null; });
+
+// ---- 拖放信号：起点可以是列表、波形名称、电路图；没拖动就当点击 ----
+let target = null;
+function grab(e, s, click, fromPlot) {
+  const x0 = e.clientX, y0 = e.clientY, gh = $("ghost"); let moved = false;
+  const move = v => {
+    if (!moved && Math.hypot(v.clientX - x0, v.clientY - y0) < 6) return;
+    if (!moved) { moved = true; gh.style.display = "flex"; gh.children[0].style.background = s.color; gh.children[1].textContent = s.name; }
+    gh.style.left = v.clientX + 12 + "px"; gh.style.top = v.clientY + 8 + "px";
+    const r = cv.getBoundingClientRect(), x = v.clientX - r.left, y = v.clientY - r.top; target = null;
+    if (x >= 0 && y >= 0 && x <= r.width && y <= r.height) {
+      if (!geo) target = { k: 0, into: false };
+      else { const f = Math.max(0, Math.min(tracks.length, (y - M.t) / geo.h)), k = Math.min(tracks.length - 1, Math.floor(f)), q = f - k; target = q < .2 ? { k, into: false } : q > .8 ? { k: k + 1, into: false } : { k, into: true }; }
+    }
+    plot();
+  };
+  const end = v => {
+    removeEventListener("pointermove", move); removeEventListener("pointerup", end); removeEventListener("pointercancel", end); gh.style.display = "none";
+    const d = target; target = null;
+    if (!moved) { if (v.type === "pointerup") click(); }
+    else if (v.type === "pointercancel") draw();
+    else if (d) {
+      const dst = d.into ? tracks[d.k] : null;
+      if (!(dst && dst.sigs.includes(s))) {
+        const before = d.into ? null : tracks[d.k]; let nt = null;
+        if (dst) { dst.sigs.push(s); dst.y = null; tracks.forEach(t => { if (t !== dst && t.sigs.includes(s)) { t.sigs = t.sigs.filter(q => q !== s); t.y = null; } }); }
+        else { nt = { sigs: [s], y: null }; tracks.splice(before ? d.k : tracks.length, 0, nt); tracks.forEach(t => { if (t !== nt && t.sigs.includes(s)) { t.sigs = t.sigs.filter(q => q !== s); t.y = null; } }); }
+        tracks = tracks.filter(t => t.sigs.length);
+      }
+      draw();
+    } else { if (fromPlot) drop(s); draw(); }
+  };
+  addEventListener("pointermove", move); addEventListener("pointerup", end); addEventListener("pointercancel", end);
+}
+
+// ---- 电路图：数据由 Ohmseek 从网表生成，这里只画 ----
+const NS = "http://www.w3.org/2000/svg", PARTS = [], NETS = {};
+const el = (tag, at, up) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (up) up.append(e); return e; };
+const SYM = { // 竖放、第 1 脚在上，中心为原点，脚在 y = ±2
+  R: ["M0,-2V-1.1M0,1.1V2M-.45,-1.1H.45V1.1H-.45Z"],
+  C: ["M0,-2V-.3M0,.3V2M-.9,-.3H.9M-.9,.3H.9"],
+  L: ["M0,-2V-1.4H.2A.35,.35 0 0 1 .2,-.7H0H.2A.35,.35 0 0 1 .2,0H0H.2A.35,.35 0 0 1 .2,.7H0H.2A.35,.35 0 0 1 .2,1.4H0V2"],
+  V: ["M0,-2V-1M0,1V2M-1,0A1,1 0 1 0 1,0A1,1 0 1 0 -1,0M-.25,-.5H.25M0,-.75V-.25M-.25,.5H.25"],
+  VA: ["M0,-2V-1M0,1V2M-1,0A1,1 0 1 0 1,0A1,1 0 1 0 -1,0M-.5,0Q-.25,-.6 0,0T.5,0"],
+  D: ["M0,-2V-.6M0,.6V2M-.6,.6H.6", "M-.6,-.6H.6L0,.6Z"],
+  S: ["M0,-2V-1M0,1V2M0,1L-.8,-.9"],
+};
+function buildCircuit(d) {
+  const svg = el("svg", { preserveAspectRatio: "xMidYMid meet" }, $("circ"));
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  const see = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
+  const pick = (node, name) => node.addEventListener("pointerdown", e => { const s = col(name); if (e.button !== 0 || !s) return; e.preventDefault(); e.stopPropagation(); grab(e, s, () => toggle(s)); });
+  for (const w of d.wires) {
+    const path = "M" + w.p.map(p => p.join(",")).join("L"); w.p.forEach(p => see(...p));
+    const e = el("path", { d: path, class: "w" }, svg), h = el("path", { d: path, class: "hit" }, svg);
+    (NETS[w.n] = NETS[w.n] || []).push({ e, t: el("title", {}, h) }); pick(h, `v(${w.n})`);
+  }
+  for (const [x, y] of d.dots) el("circle", { cx: x, cy: y, r: .22, class: "f" }, svg);
+  for (const p of d.parts) {
+    const g0 = el("g", { class: "part" }, svg), rot = { v: 0, "-v": 180, h: -90, "-h": 90 }[p.o], flat = p.o.endsWith("h"), g1 = el("g", { transform: `translate(${p.x},${p.y}) rotate(${rot})` }, g0), P = { p, g0 };
+    see(p.x - 2.5, p.y - 2); see(p.x + 5, p.y + 2);
+    let tx = 1.3, ty, val = p.v.replace(/u/g, "µ");
+    if (p.k === "M") { // 沟道、体二极管分开着色
+      P.ld = el("g", {}, g1); P.d = el("g", {}, g1); P.ch = el("g", {}, g1); tx = 2.1;
+      el("path", { class: "s", d: "M0,-2V-1.2M0,1.2V2" }, P.ld);
+      el("path", { class: "s", d: "M0,-1.2H1.1V-.35M0,1.2H1.1V.4M.7,-.35H1.5" }, P.d); el("path", { class: "f", d: "M.7,.4H1.5L1.1,-.35Z" }, P.d);
+      el("path", { class: "s", d: "M0,-1.2V-.7H-.7M0,1.2V0H-.7M0,.7H-.7M-.7,-1V-.4M-.7,-.3V.3M-.7,.4V1M-1,-.9V.9M-1,.7H-1.7" }, P.ch); el("path", { class: "f", d: "M-.68,0L-.25,-.22V.22Z" }, P.ch);
+    } else if (p.k === "K") {
+      const n = p.p.length / 2 - 1, top = -(5 * n - 2) / 2, coil = (x, a, b, f) => { const h = (b - a) / 4; let q = `M${x},${a}`; for (let i = 1; i < 5; i++) q += `A${h / 2},${h / 2} 0 0 ${f} ${x},${a + i * h}`; return q; };
+      el("path", { class: "s", d: "M-2,-2H-.9M-2,2H-.9" + coil(-.9, -2, 2, 1) }, g1); el("circle", { class: "f", cx: -1.4, cy: -1.5, r: .16 }, g1);
+      for (let i = 0; i < n; i++) { const a = top + 5 * i; el("path", { class: "s", d: `M2,${a}H.9M2,${a + 3}H.9` + coil(.9, a, a + 3, 0) }, g1); el("circle", { class: "f", cx: 1.4, cy: a + .5, r: .16 }, g1); see(p.x, p.y + a); see(p.x, p.y + a + 3); }
+      const e = Math.max(2, -top); el("path", { class: "s", d: `M-.13,${-e}V${e}M.13,${-e}V${e}` }, g1); tx = -1.2; ty = -e - 1.5; see(p.x, p.y - e - 2.4);
+    } else {
+      const y = SYM[p.k === "V" && p.v[0] === "~" ? "VA" : p.k]; el("path", { class: "s", d: y[0] }, g1); if (y[1]) el("path", { class: "f", d: y[1] }, g1);
+      val = val.replace("~", "") + ({ R: "Ω", L: "H", C: "F" }[p.k] || "");
+    }
+    el("rect", { x: -1.7, y: -2, width: 3.4, height: 4, fill: "transparent" }, g1);
+    const lx = flat ? p.x : p.x + tx, ly = ty !== undefined ? p.y + ty : flat ? p.y - 2 : p.y - .4, a = flat ? "middle" : "start";
+    el("text", { x: lx, y: ly, "text-anchor": a, class: "name" }, g0).textContent = p.n;
+    if (val) el("text", { x: lx, y: ly + .9, class: "val", "text-anchor": a }, g0).textContent = val;
+    P.i = el("text", { x: lx, y: flat ? p.y + 1.7 : ly + 1.8, class: "cur", "text-anchor": a }, g0);
+    P.sig = p.k === "M" ? `i(${p.n}.ch)` : `i(${p.n})`; pick(g0, P.sig); PARTS.push(P);
+  }
+  for (const [n, x, y, dx, dy] of d.labels) {
+    if (n === "0") { el("path", { class: "w", d: `M${x},${y}v.6M${x - .7},${y + .6}h1.4M${x - .42},${y + .9}h.84M${x - .16},${y + 1.2}h.32` }, svg); see(x, y + 1.6); }
+    else { const t = el("text", { x: x + dx * .4 + (dx ? 0 : .3), y: y + dy * .7 + .3, "text-anchor": dx < 0 ? "end" : "start", class: "net" }, svg); t.textContent = n; pick(t, `v(${n})`); see(x + dx * 3, y + dy); }
+  }
+  const home = [x0 - 1, y0 - 1.5, x1 - x0 + 2, y1 - y0 + 2.5]; let vb = [...home];
+  const set = () => svg.setAttribute("viewBox", vb.join(" ")); set();
+  const at = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+  svg.addEventListener("wheel", e => { e.preventDefault(); const k = e.deltaY > 0 ? 1.15 : 1 / 1.15, p = at(e); if (vb[2] * k > home[2] * 4 || vb[2] * k < 4) return; vb = [p.x - (p.x - vb[0]) * k, p.y - (p.y - vb[1]) * k, vb[2] * k, vb[3] * k]; set(); }, { passive: false });
+  let from = null;
+  svg.addEventListener("pointerdown", e => { from = at(e); svg.setPointerCapture(e.pointerId); });
+  svg.addEventListener("pointermove", e => { if (!from) return; const p = at(e); vb[0] -= p.x - from.x; vb[1] -= p.y - from.y; set(); });
+  svg.addEventListener("pointerup", () => { from = null; }); svg.addEventListener("pointercancel", () => { from = null; });
+  svg.addEventListener("dblclick", () => { vb = [...home]; set(); });
+  warns = d.warn; $("circ").append($("warn")); $("circ").hidden = $("split").hidden = $("tog").hidden = false;
+}
+// 当前时刻的导通状态、电流和列表读数
+function paint() {
+  if (!T.length) return;
+  for (const s of S) s.out.textContent = eng(value(s, cur));
+  if (CTL && MARK.length) {
+    const k = lastStep(cur);
+    for (const [d, vars] of MARK) d.dataset.v = vars.filter(([n]) => CTL.v.has(n)).map(([n, u]) => `${n} = ${eng(CTL.v.get(n)[k])}${u}`).join("  ");
+    $("when").textContent = tx("when").replace("{}", eng(CTL.T[k], 7) + "s");
+  } else $("when").textContent = "";
+  const at = n => { const s = col(n); return s ? value(s, cur) : null; }, mark = (e, v) => { e.classList.toggle("on", v === 1); e.classList.toggle("off", v === 0); };
+  for (const P of PARTS) {
+    const n = P.p.n; let v = at(P.sig);
+    if (P.p.k === "M") { mark(P.ch, at(`s(${n}.ch)`)); mark(P.d, at(`s(${n}.d)`)); mark(P.ld, at(`s(${n}.ch)`) || at(`s(${n}.d)`) ? 1 : null); if (v !== null) v -= at(`i(${n}.d)`) || 0; }
+    else if (P.p.k === "D" || P.p.k === "S") mark(P.g0, at(`s(${n})`));
+    P.i.textContent = v === null ? "" : (Math.abs(v) < 5e-4 ? "0" : eng(v, 3)) + "A";
+    const s = col(P.sig); P.g0.classList.toggle("sel", !!s && shown(s));
+  }
+  for (const n in NETS) { const s = col(`v(${n})`), v = n === "0" ? 0 : at(`v(${n})`); for (const w of NETS[n]) { w.t.textContent = n === "0" ? tx("gnd") : v === null ? n : `${n}: ${eng(v)}V`; w.e.classList.toggle("sel", !!s && shown(s)); } }
+}
+
+// ---- 控制算法：源文件原样显示，只上色 ----
+const TOK = /("(?:[^"\\]|\\.)*")|(\/\/.*)|\b(use|pub|const|struct|impl|for|fn|let|mut|if|else|return|self|Self|Some|None|Ok|as|true|false|match|while|loop|in|mod|void|int|float|double|char|unsigned|static|typedef|sizeof|define|include|ifdef|ifndef|endif|elif|error|uint16_t|uint32_t|int32_t)\b|\b(\d[\d_]*(?:\.\d+)?(?:e[-+]?\d+)?[fFuUlL]?)\b/g;
+// 可点的变量名：点一下把这条波形加进去或去掉
+function vn(d, n, cls) { const e = document.createElement("span"); e.className = cls + " vn"; e.dataset.n = n; e.textContent = n; d.append(e); }
+// 行尾标记 //= 名字[单位] 里的名字做成可点的
+function markCm(d, text, put) {
+  const q = text.match(/^(\/\/[=<]\s*)(.*)$/); put(q[1], "cm"); let at = 0;
+  for (const m of q[2].matchAll(/([A-Za-z_]\w*)(\[[^\]]*\])?/g)) { put(q[2].slice(at, m.index), "cm"); vn(d, m[1], "cm"); if (m[2]) put(m[2], "cm"); at = m.index + m[0].length; }
+  put(q[2].slice(at), "cm");
+}
+$("src").addEventListener("click", e => { const v = e.target.closest(".vn"); if (!v) return; const s = col(v.dataset.n); if (s) toggle(s); });
+function showSrc(k) {
+  tab = k; const f = SRC[k], net = !f.c, box = $("src"); box.textContent = ""; MARK = [];
+  [...$("tabs").children].forEach((b, i) => b.setAttribute("aria-pressed", i === k));
+  for (const line of f.t.replace(/\n$/, "").split("\n")) {
+    const d = document.createElement("div"), put = (s, c) => { if (!c) { d.append(s); return; } const e = document.createElement("span"); e.className = c; e.textContent = s; d.append(e); };
+    if (net) { const i = line.search(/[;*#]/), n = /^\s*[*#]/.test(line) ? 0 : i < 0 || line[i] !== ";" ? line.length : i; put(line.slice(0, n)); put(line.slice(n), "cm"); if (/^\s*GATE\b/i.test(line)) d.className = "gate"; }
+    else {
+      const full = /^\s*\/\//.test(line), reg = /OHMSEEK_(FLOAT|DOUBLE)\s*\(/.test(line), names = new Set((f.v || []).map(x => x[0]));
+      let at = 0;
+      for (const m of line.matchAll(TOK)) {
+        put(line.slice(at, m.index));
+        if (m[2] && !full && MK.test(m[0])) markCm(d, m[0], put);
+        else if (m[1] && reg && names.has(m[0].slice(1, -1))) { put('"', "st"); vn(d, m[0].slice(1, -1), "st"); put('"', "st"); }
+        else put(m[0], m[1] ? "st" : m[2] ? "cm" : m[3] ? "kw" : "nu");
+        at = m.index + m[0].length;
+      }
+      put(line.slice(at)); const m = full ? null : line.match(MK); if (m) MARK.push([d, each(m[2])]);
+    }
+    box.append(d);
+  }
+  box.scrollTop = 0; words(); paint();
+  if (!SRC.some(s => s.c)) box.querySelector(".gate")?.scrollIntoView({ block: "center" });
+}
+function sources(a) {
+  SRC = a; tab = 0; $("cb").hidden = !a.length; $("tabs").textContent = "";
+  if (!a.length) { $("code").hidden = $("vsplit").hidden = true; $("cb").setAttribute("aria-pressed", false); return; }
+  a.forEach((f, k) => { const b = document.createElement("button"); b.textContent = f.n; b.onclick = () => showSrc(k); $("tabs").append(b); });
+  showSrc(0);
+}
+$("cb").onclick = () => { const h = !$("code").hidden; $("code").hidden = $("vsplit").hidden = h; $("cb").setAttribute("aria-pressed", !h); if (!h) showSrc(tab); draw(); };
+$("vsplit").addEventListener("pointerdown", e => { $("vsplit").setPointerCapture(e.pointerId); $("vsplit").onpointermove = v => { const r = document.querySelector("main").getBoundingClientRect(); $("code").style.flexBasis = Math.max(220, Math.min(r.width - 560, r.right - v.clientX)) + "px"; draw(); }; });
+$("vsplit").addEventListener("pointerup", () => { $("vsplit").onpointermove = null; });
+
+// ---- 其余控件 ----
+let last = 0;
+function step(ts) {
+  if (!run) return;
+  if (last && T.length) { cur = (cur < view[0] || cur >= view[1] ? view[0] : cur) + (ts - last) / 12000 * (view[1] - view[0]); if (cur > view[1]) cur = view[0]; draw(); }
+  last = ts; requestAnimationFrame(step);
+}
+$("play").onclick = () => { run = !run; last = 0; $("play").textContent = tx(run ? "pause" : "play"); if (run) requestAnimationFrame(step); };
+$("ab").onclick = () => { if (!T.length) return; const w = view[1] - view[0]; AB = AB ? null : [view[0] + w / 3, view[0] + w * 2 / 3]; $("ab").setAttribute("aria-pressed", !!AB); draw(); };
+$("lang").onclick = () => { lang = lang === "zh" ? "en" : "zh"; try { localStorage.setItem("ohmseek.lang", lang); } catch { /* 记不住就算了 */ } words(); draw(); };
+$("hb").onclick = () => { $("help").hidden = !$("help").hidden; $("hb").setAttribute("aria-pressed", !$("help").hidden); };
+$("tog").onclick = () => { const h = !$("circ").hidden; $("circ").hidden = $("split").hidden = h; $("tog").setAttribute("aria-pressed", !h); draw(); };
+$("split").addEventListener("pointerdown", e => { $("split").setPointerCapture(e.pointerId); $("split").onpointermove = v => { const r = $("right").getBoundingClientRect(); $("circ").style.flexBasis = Math.max(60, Math.min(r.height - 160, v.clientY - r.top)) + "px"; draw(); }; });
+$("split").addEventListener("pointerup", () => { $("split").onpointermove = null; });
+addEventListener("keydown", e => {
+  if (!T.length || /INPUT|BUTTON/.test(e.target.tagName) && e.key === " ") return;
+  if (e.key === " ") { e.preventDefault(); $("play").click(); }
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); let i = lower(cur); if (e.key === "ArrowLeft") i = Math.max(0, i - 1); else { while (i < T.length - 1 && T[i] <= cur) i++; } cur = T[i]; if (cur < view[0] || cur > view[1]) { const w = view[1] - view[0]; setView(cur - w / 2, cur + w / 2); } else draw(); }
+});
+// 另开的 CSV 和页面里带的电路图不一定是同一个电路：收起电路图，免得对不上
+const open = f => f && f.text().then(t => { PARTS.length = 0; for (const n in NETS) delete NETS[n]; $("circ").querySelector("svg")?.remove(); $("circ").hidden = $("split").hidden = $("tog").hidden = true; warns = []; sources([]); load([f.name, f.name], t); });
+$("file").onchange = e => open(e.target.files[0]);
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => { e.preventDefault(); open(e.dataTransfer.files[0]); });
+addEventListener("resize", draw);
+if (EMBED) { if (EMBED.circuit) buildCircuit(EMBED.circuit); sources(EMBED.src || []); load(EMBED.title, EMBED.csv); } else { words(); draw(); }
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# 同步 buck 开环控制到输出 Gvd（自然采样 PWM，D = 0.4）
+#   ohmseek_ac sweep examples/ac/buck_gvd.ac -o buck_gvd.csv
+netlist buck_ext.cir
+period 10u
+pwm GH GL d=0.4 dead=0 mode=natural
+inject duty amp=1e-3
+out v(vo) i(L1)
+sweep 100 45k 30 log

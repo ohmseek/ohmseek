@@ -1,0 +1,32 @@
+* 半桥 LLC 400 V → 12 V / 240 W，中心抽头二极管整流，开环 100 kHz
+* Half-bridge LLC, 400 V to 12 V / 240 W, centre-tapped diode rectifier, open loop at 100 kHz
+*   谐振点约 101 kHz，死区 300 ns / resonance about 101 kHz, dead time 300 ns
+*
+* 跑法 / run: ohmseek examples/llc_400v12v.cir --pss --record 3 --out llc.csv --html llc.html
+
+V  Vg   vin 0 400
+GATE HS period=10u on=0.15u off=4.85u
+GATE LS period=10u on=5.15u off=9.85u
+M  Q1   vin sw gate=HS ron=100m vf=0.7 rd=10m coss=150p
+M  Q2   sw 0   gate=LS ron=100m vf=0.7 rd=10m coss=150p
+L  Lr   sw a   75u
+L  Lm   a b    375u
+C  Cr   b 0    33n
+K  T    16:1:1  a b  s1 0  0 s2
+D  D1   s1 vo  vf=0.5
+D  D2   s2 vo  vf=0.5
+R  ESR  vo c   2m
+C  Co   c 0    3000u
+R  RL   vo 0   0.6
+
+.probe iLr  = i(Lr)
+.probe iLm  = i(Lm)
+.probe ip   = i(Lr) - i(Lm)
+.probe vCr  = v(b)
+.probe Vsw  = v(sw)
+.probe iD1  = i(D1)
+.probe iD2  = i(D2)
+.probe Vo   = v(vo)
+.watch i(Lr) i(Lm)
+.ic v(c)=12 v(b)=200 v(sw)=200
+.period 10u

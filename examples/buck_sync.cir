@@ -1,0 +1,24 @@
+* 同步 Buck 12 V → 约 4.8 V，200 kHz，占空比 0.4，死区 100 ns（两管都带 Coss）
+* Synchronous buck, 12 V to about 4.8 V, 200 kHz, duty 0.4, 100 ns dead time (Coss on both switches)
+*
+* 周期稳态，记录 3 个周期 / periodic steady state, record 3 periods:
+*   ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv
+* 从 .ic 起机的瞬态 / start-up transient from .ic:
+*   ohmseek examples/buck_sync.cir --tend 2m --out buck_start.csv
+
+V  Vin  vin 0 12
+GATE HS period=5u on=0.05u off=2.05u
+GATE LS period=5u on=2.15u off=4.95u
+M  Q1   vin sw gate=HS ron=10m vf=0.7 rd=5m coss=500p
+M  Q2   sw 0   gate=LS ron=10m vf=0.7 rd=5m coss=500p
+L  L1   sw vo  10u
+R  ESR  vo c   10m
+C  Co   c 0    100u
+R  RL   vo 0   2.5
+
+.probe iL  = i(L1)
+.probe Vsw = v(sw)
+.probe Vo  = v(vo)
+.watch i(L1) i(Q2.ch)
+.ic v(c)=4.8
+.period 5u

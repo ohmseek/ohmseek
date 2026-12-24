@@ -1,0 +1,24 @@
+* 图腾柱 PFC 230 Vac / 50 Hz → 400 V / 1 kW，快桥臂 65 kHz（Q1 上、Q2 下），慢桥臂用二极管 D1 / D2
+* Totem-pole PFC, 230 Vac / 50 Hz to 400 V / 1 kW; fast leg at 65 kHz (Q1 high, Q2 low), diodes D1 / D2 as the slow leg
+*   门极由 C 控制代码 totem_pfc.c 驱动 / gates are driven by the C control code in totem_pfc.c
+*
+* 跑法 / run: totem_pfc examples/totem_pfc.cir --tend 0.4 --out pfc.csv --html pfc.html
+
+V  Vac  l n 0 amp=325.27 f=50
+R  RL1  l l1 50m
+L  L1   l1 sw 500u
+GATE HS ext
+GATE LS ext
+M  Q1   bus sw gate=HS ron=50m vf=1.5 rd=50m single=1
+M  Q2   sw 0   gate=LS ron=50m vf=1.5 rd=50m single=1
+D  D1   n bus  vf=0.8 ron=10m
+D  D2   0 n    vf=0.8 ron=10m
+C  Cn   n 0    1n
+R  ESR  bus c  50m
+C  Cbus c 0    1000u
+R  Rload bus 0 160
+
+.probe vac  = v(l,n)
+.probe iL   = i(L1)
+.probe Vbus = v(bus)
+.ic v(c)=390

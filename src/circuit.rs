@@ -1,0 +1,1333 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 宁波锐克尔电子有限公司
+
+//! 网表 → 分段线性状态方程。
+//!
+//! 网表一行一个元件，名字在前（名字可以直接用电路图 SVG 里的语义 ID，导出数据时不用再映射）：
+//!
+//! ```text
+//! * 注释
+//! V  Vg  vin 0 400                       直流电压源（i(Vg) = 从 + 端流出的电流）
+//! V  Vac l n 0 amp=311.13 f=50 [ph=0]    交流源：v = 直流值 + amp·sin(2π f t + ph°)（ph 单位度）
+//! R  RL  vo 0 1.2
+//! C  CR  b 0 30n [ic=200]                ic 只对有电容的节点生效
+//! L  LR  sw a 60u [ic=0]
+//! D  D1  s1 vo [vf=0.7] [ron=0]          理想二极管：导通 = Vf 串 Ron，关断 = 开路
+//! S  S1  a b gate=HS1 [ron=0]            双向开关（门极控制）
+//! M  Q1  vin sw gate=HS1 ron=0.16 vf=0.7 rd=1m coss=200p
+//!                                        MOSFET = 沟道 Q1.ch（d→s）+ 体二极管 Q1.d（s→d）+ Q1.coss（d→s）
+//!                                        single=1：门极开时体二极管强制关断（整只管子当成一个开关，
+//!                                        反向导通也只有一个 Ron，不会沟道 ∥ 体二极管并成一半）
+//! K  T   9:1:1  a b  s1 ct  ct s2         理想多绕组变压器（Lm = ∞，励磁另接电感），每绕组 p m，p 是同名端
+//! GATE HS1 period=10u on=5.225u off=9.775u   门极：一个周期内 [on, off) 导通（on > off 表示跨周期）
+//!                                        period > 0；0 ≤ on, off ≤ period（= period 等同 0）；
+//!                                        on == off 是 0 % 占空比（常关），on=0 off=period 是 100 %（常开）
+//! GATE S1 ext                            外部门极：初始关断，边沿由控制器排程（Sim::schedule，见 ctl.rs）
+//! .probe ip = i(LR) - i(LM)              命名探针（线性组合）
+//! .watch i(LR) ip ...                    这些量过零时插精确事件样本
+//! .ic v(vo)=24 i(LM)=0                   只接受 v(节点) 和 i(电感)；命名探针、其他支路电流报错
+//! .period 10u                            稳态求解用的周期（默认取门极周期）
+//! ```
+//! 数值后缀：f p n u m k meg g。
+//!
+//! 解析规则（写错就报错，报行号和元件名，不静默忽略）：
+//! - 地：`0` 和 `gnd`（不分大小写：GND、Gnd 都是地）。
+//! - 每种元件只认上面列出的键（R、K 没有键；C、L 只有 ic；V 只有 amp f ph；D 有 vf ron；S 有 gate ron vf；
+//!   M 有 gate ron vf rd coss single；GATE 有 period on off），不认识的键、重复的键、多余的不带 = 的 token 都报错
+//!   （`ron = 0.16` 等号两边不能有空格）。
+//! - 元件名（含 M 拆出的 `名字.ch` / `名字.d` / `名字.coss`）、门极名、`.probe` 名各自不能重名；
+//!   `.probe` 名也不能和自动探针 v(…)、i(…) 重名。
+//! - R ≠ 0。电容 `ic=` 只用于一端接地的电容；两端都不接地的写 `.ic v(节点)=…` 给两端节点电压。
+//!
+//! 方程：未知量 z = [节点电压（不含地）; 支路电流（L、V、开关、二极管、变压器绕组）]，
+//! 写成 E·dz/dt = M·z + b。E 与开关状态无关（电容、电感），开关只改 M、b 的行。
+//! 对节点电容矩阵做特征分解，把 z 拆成微分部分（状态 x）和代数部分，代数部分用 M_aa⁻¹ 消掉，
+//! 得到每个开关组合的 dx/dt = A·[x; u]。电容环（如两颗 Coss 串在母线上）自然处理：状态是节点电压的组合。
+//!
+//! 外部输入 u = [1; sin ω₁t; cos ω₁t; …]：常数 1 之后每个交流源一对振荡器状态，du/dt = Ω·u（旋转），
+//! 和电路状态一起进 e^{Ah}，正弦源也是分段精确的。b 因此是 n×nu 矩阵（第 0 列直流）。
+
+use crate::dmat::{equilibrate, solve, sym_eig, DMat};
+use std::collections::HashMap;
+
+/// 指数 2 找零空间（solve 已判奇异后）：行列平衡后的 M_aa·M_aaᵀ 特征值 ≤ NULL_REL·λmax 算零空间（奇异值比 1e-6；
+/// Jacobi 舍入约 n·eps·λmax ~ 1e-14，留两个量级）。
+const NULL_REL: f64 = 1e-12;
+
+/// 按列做修正 Gram–Schmidt 正交归一（列数很少）
+fn orthonormalize_cols(w: &mut DMat) {
+    let (r, c) = (w.r, w.c);
+    for j in 0..c {
+        for p in 0..j {
+            let d: f64 = (0..r).map(|i| w.at(i, j) * w.at(i, p)).sum();
+            for i in 0..r {
+                let v = w.at(i, p);
+                w.add(i, j, -d * v);
+            }
+        }
+        let nrm = (0..r).map(|i| w.at(i, j).powi(2)).sum::<f64>().sqrt();
+        if nrm > 0.0 {
+            for i in 0..r {
+                let v = w.at(i, j) / nrm;
+                w.set(i, j, v);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Ctl {
+    Gate(usize),
+    Diode,
+}
+
+#[derive(Clone, Debug)]
+pub struct Switch {
+    pub name: String,
+    pub a: usize,
+    pub b: usize,
+    pub br: usize, // 电流未知量下标（在 z 里）
+    pub ron: f64,
+    pub vf: f64,
+    pub ctl: Ctl,
+    /// 二极管：这个门极开着时强制关断（MOSFET single=1，体二极管和沟道算同一个开关）
+    pub inhibit: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Gate {
+    pub name: String,
+    pub period: f64,
+    pub on: f64,
+    pub off: f64,
+    /// 外部门极（控制器排程），period/on/off 无意义
+    pub ext: bool,
+}
+
+impl Gate {
+    /// 恒定门极（不产生边沿）：Some(false) = 0 % 占空比（on == off），Some(true) = 100 %（on = 0、off = period）。
+    /// 解析时已把 on、off 规范到 [0, period)，只有这两种恒定形式例外。
+    pub fn constant(&self) -> Option<bool> {
+        if self.ext {
+            None
+        } else if self.on == self.off {
+            Some(false)
+        } else if self.off - self.on == self.period {
+            Some(true)
+        } else {
+            None
+        }
+    }
+    /// 相位 t 时刻门极状态（浮点版，仅供外部查看；仿真用 sim 里按刻度算的时刻表）
+    pub fn state_at(&self, t: f64) -> bool {
+        if self.ext {
+            return false;
+        }
+        if let Some(c) = self.constant() {
+            return c;
+        }
+        let ph = t.rem_euclid(self.period);
+        if self.on < self.off {
+            ph >= self.on && ph < self.off
+        } else {
+            ph >= self.on || ph < self.off
+        }
+    }
+    /// t 之后（严格）的下一个边沿：(时刻, 边沿后状态)
+    pub fn next_edge(&self, t: f64) -> (f64, bool) {
+        if let Some(c) = self.constant() {
+            return (f64::INFINITY, c);
+        }
+        let nxt = |p: f64| {
+            let mut k = ((t - p) / self.period).floor() + 1.0;
+            let mut te = p + k * self.period;
+            while te <= t + 1e-15 * self.period {
+                k += 1.0;
+                te = p + k * self.period;
+            }
+            te
+        };
+        let ton = nxt(self.on);
+        let toff = nxt(self.off);
+        if ton < toff { (ton, true) } else { (toff, false) }
+    }
+}
+
+/// 二端元件（R / C / L / V）的名字、节点、值：能量对账用（Sim::energy_start）
+#[derive(Clone, Debug)]
+pub struct Elem {
+    pub kind: char,
+    pub name: String,
+    pub a: usize,
+    pub b: usize,
+    pub v: f64,
+}
+
+/// 网表里的一个元件原样（MOSFET 不拆），画电路图用
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub kind: char,         // R L C V D S M K
+    pub name: String,
+    pub nodes: Vec<String>, // 按网表顺序；地统一写成 0
+    pub text: String,       // 图上的参数标注：数值 / 门极名 / 匝比
+}
+
+#[derive(Clone, Debug)]
+pub struct Probe {
+    pub name: String,
+    pub z: Vec<(usize, f64)>,    // 线性组合：z 的分量
+    pub zdot: Vec<(usize, f64)>, // dz/dt 的分量（电容电流）
+    pub one: f64,                // 常数项
+}
+
+#[derive(Clone, Debug)]
+pub struct Mosfet {
+    pub name: String,
+    pub ch: usize, // 在 switches 里的下标
+    pub d: usize,
+    pub gate: String,
+}
+
+/// 一个开关组合下的线性系统
+pub struct ModeSys {
+    pub a: DMat, // (nd+nu)×(nd+nu)，u 块 = 振荡器 Ω（常数行 0）
+    pub z: DMat, // N×(nd+nu)：z = Z·[x;u]
+    pub p: DMat, // 探针 np×(nd+nu)
+    /// 指数 2 的开关组合：(约束 C，C·[x;u] = 0；进入时的投影矩阵 P)
+    pub cons: Option<(DMat, DMat)>,
+}
+
+pub struct Circuit {
+    pub title: String,
+    pub nodes: Vec<String>, // 下标 0 = 地
+    pub n: usize,           // 未知量个数 N
+    pub nd: usize,          // 状态个数（不含外部输入 u）
+    pub nu: usize,          // 外部输入个数：1（常数）+ 2 × 交流源个数
+    pub omega: Vec<f64>,    // 各交流源角频率
+    pub switches: Vec<Switch>,
+    pub gates: Vec<Gate>,
+    pub mosfets: Vec<Mosfet>,
+    pub probes: Vec<Probe>,
+    pub elems: Vec<Elem>,
+    pub parts: Vec<Part>,
+    pub watch: Vec<usize>,
+    pub period: Option<f64>,
+    pub x0: Vec<f64>, // 初始状态（含末尾 u：1, sin=0, cos=1, …）
+    e: DMat,
+    m0: DMat,
+    b0: DMat, // n×nu
+    t: DMat,          // 坐标变换（节点块 = 特征向量，其余单位阵）
+    d_idx: Vec<usize>,  // 状态（列 = 行）
+    a_idx: Vec<usize>,  // 第一步代数未知量（列）
+    a_rows: Vec<usize>, // 第一步代数方程（行）
+    rows2: Vec<usize>,  // 第二步：R 方向 KCL + 安匝行
+    c_idx: Vec<usize>,  // 第二步未知量：约束电流
+    nr: usize,          // 约束坐标个数（变换坐标 0..nr，只随外部输入 u 变）
+    crows: Vec<usize>,  // 约束行（V 源、变压器电压比），和 0..nr 一一对应
+}
+
+pub fn parse_num(s: &str) -> Result<f64, String> {
+    let s = s.trim();
+    let low = s.to_ascii_lowercase();
+    // 后缀换成十进制指数再整体解析（10u → "10e-6"，正确舍入，不会变成 9.999999999999999e-6）
+    let (body, exp) = if let Some(b) = low.strip_suffix("meg") {
+        (b.to_string(), 6)
+    } else {
+        let last = low.chars().last().ok_or_else(|| tr!("空数值", "empty number"))?;
+        let e = match last {
+            'f' => -15,
+            'p' => -12,
+            'n' => -9,
+            'u' | 'µ' => -6,
+            'm' => -3,
+            'k' => 3,
+            'g' => 9,
+            _ => 0,
+        };
+        if e == 0 { (low.clone(), 0) } else { (low[..low.len() - last.len_utf8()].to_string(), e) }
+    };
+    let txt = if exp == 0 {
+        body.clone()
+    } else if let Some((m, e0)) = body.split_once('e') {
+        format!("{m}e{}", e0.parse::<i32>().map_err(|_| tr!("数值看不懂：{s}", "cannot parse number: {s}"))? + exp)
+    } else {
+        format!("{body}e{exp}")
+    };
+    txt.parse::<f64>().map_err(|_| tr!("数值看不懂：{s}", "cannot parse number: {s}"))
+}
+
+/// 地节点名：`0` 和 `gnd`（不分大小写）
+fn is_gnd(s: &str) -> bool {
+    s == "0" || s.eq_ignore_ascii_case("gnd")
+}
+
+/// 各元件类型允许的键
+fn allowed_keys(kw: &str) -> &'static [&'static str] {
+    match kw {
+        "C" | "L" => &["ic"],
+        "V" => &["amp", "f", "ph"],
+        "D" => &["vf", "ron"],
+        "S" => &["gate", "ron", "vf"],
+        "M" => &["gate", "ron", "vf", "rd", "coss", "single"],
+        "GATE" => &["period", "on", "off"],
+        _ => &[],
+    }
+}
+
+/// 选项 token → 键值表。每个 token 都得是 键=值，键在允许表里、不重复（不认识的不再静默丢掉）。
+fn kv(tok: &[&str], allowed: &[&str]) -> Result<HashMap<String, String>, String> {
+    let mut o = HashMap::new();
+    for t in tok {
+        let (k, v) = t.split_once('=').ok_or_else(|| {
+            if allowed.is_empty() {
+                tr!("多余的「{t}」（这种元件没有选项）", "unexpected '{t}' (this element takes no options)")
+            } else {
+                tr!("多余的「{t}」（选项写成 键=值，等号两边不能有空格；可用的键：{}）", "unexpected '{t}' (write options as key=value with no spaces around '='; valid keys: {})", allowed.join(" "))
+            }
+        })?;
+        let k = k.to_ascii_lowercase();
+        if !allowed.contains(&k.as_str()) {
+            return Err(if allowed.is_empty() {
+                tr!("不认识的键 {k}=（这种元件没有选项）", "unknown key {k}= (this element takes no options)")
+            } else {
+                tr!("不认识的键 {k}=（可用的键：{}）", "unknown key {k}= (valid keys: {})", allowed.join(" "))
+            });
+        }
+        if v.is_empty() {
+            return Err(tr!("{k}= 没有值", "{k}= has no value"));
+        }
+        if o.insert(k.clone(), v.to_string()).is_some() {
+            return Err(tr!("{k}= 写了两次", "{k}= is given twice"));
+        }
+    }
+    Ok(o)
+}
+
+enum Raw {
+    R(String, String, String, f64),
+    C(String, String, String, f64, Option<f64>),
+    L(String, String, String, f64, f64),
+    V(String, String, String, f64, Option<(f64, f64, f64)>), // 交流：(amp, f, ph 弧度)
+    Sw(String, String, String, f64, f64, Option<String>), // name a b ron vf gate(None=二极管)
+    K(String, Vec<f64>, Vec<(String, String)>),
+}
+
+impl Circuit {
+    pub fn parse(text: &str) -> Result<Circuit, String> {
+        let mut raws: Vec<Raw> = vec![];
+        let mut parts: Vec<Part> = vec![];
+        let mut gates: Vec<Gate> = vec![];
+        let mut mos: Vec<(String, String, bool)> = vec![]; // (名字, 门极, single)
+        let mut probe_defs: Vec<(String, String, usize)> = vec![]; // (名字, 表达式, 行号)
+        let mut watch_names: Vec<String> = vec![];
+        let mut ics: Vec<(String, f64, usize)> = vec![]; // (键, 值, 行号)
+        let mut period = None;
+        let mut title = String::new();
+        // 查重：元件名（含 MOSFET 拆出的子元件名）、门极名、.probe 名 → 首次出现的行号
+        let mut elem_ln: HashMap<String, usize> = HashMap::new();
+        let mut gate_ln: HashMap<String, usize> = HashMap::new();
+        let mut probe_ln: HashMap<String, usize> = HashMap::new();
+        let claim = |tab: &mut HashMap<String, usize>, what: &str, nm: &str, ln: usize| -> Result<(), String> {
+            match tab.get(nm) {
+                Some(&l0) => Err(tr!("{what} {nm} 重名（第 {l0} 行已有）", "duplicate {what} name {nm} (already used on line {l0})")),
+                None => {
+                    tab.insert(nm.to_string(), ln);
+                    Ok(())
+                }
+            }
+        };
+        for (ln, line) in text.lines().enumerate() {
+            let line = line.split(';').next().unwrap().trim();
+            if line.is_empty() {
+                continue;
+            }
+            if line.starts_with('*') || line.starts_with('#') {
+                if title.is_empty() {
+                    title = line[1..].trim().to_string();
+                }
+                continue;
+            }
+            let tok: Vec<&str> = line.split_whitespace().collect();
+            let err = |m: &str| tr!("第 {} 行：{m}\n  {line}", "line {}: {m}\n  {line}", ln + 1);
+            let num = |s: &str| parse_num(s).map_err(|e| err(&e));
+            let kw = tok[0].to_ascii_uppercase();
+            // 带元件名的报错：第 n 行：名字：…
+            let errn = |m: &str| err(&tr!("{}：{m}", "{}: {m}", tok.get(1).copied().unwrap_or("?")));
+            let opts = |from: usize| kv(tok.get(from..).unwrap_or(&[]), allowed_keys(&kw)).map_err(|e| errn(&e));
+            let lno = ln + 1;
+            match kw.as_str() {
+                "R" | "C" | "L" | "V" | "D" | "S" | "M" | "K" if tok.len() >= 2 => {
+                    claim(&mut elem_ln, crate::lang::pick("元件", "element"), tok[1], lno).map_err(|e| err(&e))?;
+                    if kw == "M" {
+                        for suf in ["ch", "d", "coss"] {
+                            claim(&mut elem_ln, crate::lang::pick("元件", "element"), &format!("{}.{suf}", tok[1]), lno).map_err(|e| err(&e))?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            match kw.as_str() {
+                "R" | "C" | "L" | "V" => {
+                    if tok.len() < 5 {
+                        return Err(err(&tr!("格式：类型 名字 节点1 节点2 值", "format: TYPE NAME NODE1 NODE2 VALUE")));
+                    }
+                    let (nm, a, b, v) = (tok[1].to_string(), tok[2].to_string(), tok[3].to_string(), num(tok[4])?);
+                    let o = opts(5)?;
+                    if kw == "R" && v == 0.0 {
+                        return Err(errn(&tr!("电阻不能为 0（理想短路用导线合并节点，或给个小电阻）", "resistance must not be 0 (for an ideal short, merge the nodes or use a small resistance)")));
+                    }
+                    let ic = o.get("ic").map(|s| parse_num(s)).transpose().map_err(|e| err(&e))?;
+                    if kw == "C" && ic.is_some() && !is_gnd(&a) && !is_gnd(&b) {
+                        return Err(errn(&tr!("两端都不接地的电容不支持 ic=，改用 .ic v(节点)=… 给两端节点电压", "ic= is not supported on a capacitor with neither end grounded; set both node voltages with .ic v(node)=...")));
+                    }
+                    let opt = |k: &str| o.get(k).map(|s| parse_num(s)).transpose().map_err(|e| err(&e));
+                    let ac = match (opt("amp")?, opt("f")?) {
+                        (Some(amp), Some(f)) => Some((amp, f, opt("ph")?.unwrap_or(0.0).to_radians())),
+                        (None, None) => None,
+                        _ => return Err(err(&tr!("交流源要同时给 amp= 和 f=", "an AC source needs both amp= and f="))),
+                    };
+                    raws.push(match kw.as_str() {
+                        "R" => Raw::R(nm, a, b, v),
+                        "C" => Raw::C(nm, a, b, v, ic),
+                        "L" => Raw::L(nm, a, b, v, ic.unwrap_or(0.0)),
+                        _ => Raw::V(nm, a, b, v, ac),
+                    });
+                }
+                "D" | "S" => {
+                    if tok.len() < 4 {
+                        return Err(err(&tr!("格式：D 名字 阳极 阴极 [vf=] [ron=]", "format: D NAME ANODE CATHODE [vf=] [ron=]")));
+                    }
+                    let o = opts(4)?;
+                    let g = |k: &str, d: f64| o.get(k).map(|s| parse_num(s)).transpose().map(|v| v.unwrap_or(d));
+                    let ron = g("ron", 0.0).map_err(|e| err(&e))?;
+                    let vf = g("vf", 0.0).map_err(|e| err(&e))?;
+                    let gate = if kw == "S" { Some(o.get("gate").ok_or_else(|| err(&tr!("开关要 gate=", "a switch needs gate=")))?.clone()) } else { None };
+                    raws.push(Raw::Sw(tok[1].into(), tok[2].into(), tok[3].into(), ron, vf, gate));
+                }
+                "M" => {
+                    if tok.len() < 4 {
+                        return Err(err(&tr!("格式：M 名字 漏 源 gate= ron= vf= rd= coss=", "format: M NAME DRAIN SOURCE gate= ron= vf= rd= coss=")));
+                    }
+                    let (nm, d, s) = (tok[1].to_string(), tok[2].to_string(), tok[3].to_string());
+                    let o = opts(4)?;
+                    let g = |k: &str, dv: f64| o.get(k).map(|s| parse_num(s)).transpose().map(|v| v.unwrap_or(dv));
+                    let gate = o.get("gate").ok_or_else(|| err(&tr!("MOSFET 要 gate=", "a MOSFET needs gate=")))?.clone();
+                    let ron = g("ron", 0.0).map_err(|e| err(&e))?;
+                    let vf = g("vf", 0.0).map_err(|e| err(&e))?;
+                    let rd = g("rd", 0.0).map_err(|e| err(&e))?;
+                    let coss = g("coss", 0.0).map_err(|e| err(&e))?;
+                    let single = g("single", 0.0).map_err(|e| err(&e))? != 0.0;
+                    raws.push(Raw::Sw(format!("{nm}.ch"), d.clone(), s.clone(), ron, 0.0, Some(gate.clone())));
+                    raws.push(Raw::Sw(format!("{nm}.d"), s.clone(), d.clone(), rd, vf, None));
+                    if coss > 0.0 {
+                        raws.push(Raw::C(format!("{nm}.coss"), d, s, coss, None));
+                    }
+                    mos.push((nm, gate, single));
+                }
+                "K" => {
+                    let turns: Vec<f64> = tok.get(2).ok_or_else(|| err(&tr!("K 要匝比 n1:n2:…", "K needs a turns ratio n1:n2:...")))?
+                        .split(':').map(num).collect::<Result<_, _>>()?;
+                    let nodes: Vec<&str> = tok[3..].to_vec();
+                    if let Some(t) = nodes.iter().find(|t| t.contains('=')) {
+                        return Err(errn(&tr!("不认识的「{t}」（变压器没有选项）", "unexpected '{t}' (a transformer takes no options)")));
+                    }
+                    if nodes.len() != 2 * turns.len() {
+                        return Err(err(&tr!("K：每个绕组两个节点（同名端在前）", "K: each winding needs two nodes (dotted end first)")));
+                    }
+                    raws.push(Raw::K(tok[1].into(), turns, nodes.chunks(2).map(|c| (c[0].to_string(), c[1].to_string())).collect()));
+                }
+                "GATE" => {
+                    if tok.len() < 3 {
+                        return Err(err(&tr!("格式：GATE 名字 period= on= off=，或 GATE 名字 ext", "format: GATE NAME period= on= off=, or GATE NAME ext")));
+                    }
+                    claim(&mut gate_ln, crate::lang::pick("门极", "gate"), tok[1], lno).map_err(|e| err(&e))?;
+                    if tok[2].eq_ignore_ascii_case("ext") {
+                        if tok.len() > 3 {
+                            return Err(errn(&tr!("外部门极 GATE 名字 ext 后面不能再有别的", "nothing may follow GATE NAME ext")));
+                        }
+                        gates.push(Gate { name: tok[1].into(), period: 0.0, on: 0.0, off: 0.0, ext: true });
+                        continue;
+                    }
+                    let o = opts(2)?;
+                    let g = |k: &str| o.get(k).ok_or_else(|| errn(&tr!("GATE 要 {k}=", "GATE needs {k}="))).and_then(|s| num(s));
+                    let (p, on, off) = (g("period")?, g("on")?, g("off")?);
+                    if !(p > 0.0 && p.is_finite()) {
+                        return Err(errn(&tr!("period={p:e} 必须 > 0", "period={p:e} must be > 0")));
+                    }
+                    for (k, v) in [("on", on), ("off", off)] {
+                        if !(0.0..=p).contains(&v) {
+                            return Err(errn(&tr!("{k}={v:e} 超出 [0, period={p:e}]", "{k}={v:e} is outside [0, period={p:e}]")));
+                        }
+                    }
+                    // 规范化：on == off → 常关；on = 0、off = period → 常开；其余把 = period 的折回 0
+                    let (on, off) = if on == off {
+                        (0.0, 0.0)
+                    } else if off - on == p {
+                        (0.0, p)
+                    } else {
+                        (if on == p { 0.0 } else { on }, if off == p { 0.0 } else { off })
+                    };
+                    gates.push(Gate { name: tok[1].into(), period: p, on, off, ext: false });
+                }
+                ".PROBE" => {
+                    let rest = line[6..].trim();
+                    let (nm, ex) = rest.split_once('=').ok_or_else(|| err(&tr!(".probe 名字 = 表达式", "format: .probe NAME = EXPRESSION")))?;
+                    let nm = nm.trim();
+                    if nm.is_empty() {
+                        return Err(err(&tr!(".probe 名字 = 表达式", "format: .probe NAME = EXPRESSION")));
+                    }
+                    claim(&mut probe_ln, ".probe", nm, lno).map_err(|e| err(&e))?;
+                    probe_defs.push((nm.into(), ex.trim().into(), lno));
+                }
+                ".WATCH" => watch_names.extend(tok[1..].iter().map(|s| s.to_string())),
+                ".IC" => {
+                    for t in &tok[1..] {
+                        let (k, v) = t.split_once('=').ok_or_else(|| err(&tr!(".ic v(节点)=值 i(电感)=值（等号两边不能有空格）", "format: .ic v(node)=VALUE i(inductor)=VALUE (no spaces around '=')")))?;
+                        ics.push((k.to_string(), num(v)?, lno));
+                    }
+                }
+                ".PERIOD" => period = Some(num(tok.get(1).ok_or_else(|| err(&tr!(".period 值", "format: .period VALUE")))?)?),
+                _ => return Err(err(&tr!("不认识的元件类型", "unknown element type"))),
+            }
+            // 走到这里这一行已经通过检查
+            if ["R", "L", "C", "V", "D", "S", "M", "K"].contains(&kw.as_str()) {
+                let key = |k: &str| tok.iter().find_map(|t| t.split_once('=').filter(|(a, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v));
+                let nodes = if kw == "K" { &tok[3..] } else { &tok[2..4] };
+                let text = match kw.as_str() {
+                    "R" | "L" | "C" => tok[4].to_string(),
+                    "V" => match (key("amp"), key("f")) {
+                        (Some(a), Some(f)) => format!("~{a}V {f}Hz"),
+                        _ => format!("{}V", tok[4]),
+                    },
+                    "S" | "M" => key("gate").unwrap_or("").to_string(),
+                    "K" => tok[2].to_string(),
+                    _ => String::new(),
+                };
+                parts.push(Part {
+                    kind: kw.chars().next().unwrap(),
+                    name: tok[1].to_string(),
+                    nodes: nodes.iter().map(|s| if is_gnd(s) { "0".to_string() } else { s.to_string() }).collect(),
+                    text,
+                });
+            }
+        }
+        let mut c = Self::build(title, raws, gates, mos, probe_defs, watch_names, ics, period)?;
+        c.parts = parts;
+        Ok(c)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        title: String,
+        raws: Vec<Raw>,
+        gates: Vec<Gate>,
+        mos: Vec<(String, String, bool)>,
+        probe_defs: Vec<(String, String, usize)>,
+        watch_names: Vec<String>,
+        ics: Vec<(String, f64, usize)>,
+        period: Option<f64>,
+    ) -> Result<Circuit, String> {
+        // 节点编号（地：0 / gnd 不分大小写）
+        let mut nodes: Vec<String> = vec!["0".into()];
+        let mut nid: HashMap<String, usize> = HashMap::from([("0".to_string(), 0)]);
+        let mut node = |s: &str| -> usize {
+            if is_gnd(s) {
+                return 0;
+            }
+            if let Some(&i) = nid.get(s) {
+                return i;
+            }
+            nodes.push(s.to_string());
+            nid.insert(s.to_string(), nodes.len() - 1);
+            nodes.len() - 1
+        };
+        // 先数支路电流
+        struct B {
+            kind: char,
+            name: String,
+            a: usize,
+            b: usize,
+            v: f64,
+            vf: f64,
+            gate: Option<String>,
+            turns: Vec<f64>,
+            wn: Vec<(usize, usize)>,
+            ic: Option<f64>,
+            ac: Option<(f64, f64, f64)>,
+        }
+        let mut bs: Vec<B> = vec![];
+        for r in &raws {
+            let mk = |kind, name: &str, a, b, v, vf, gate: Option<String>, ic| B {
+                kind, name: name.to_string(), a, b, v, vf, gate, turns: vec![], wn: vec![], ic, ac: None,
+            };
+            match r {
+                Raw::R(n, a, b, v) => bs.push(mk('R', n, node(a), node(b), *v, 0.0, None, None)),
+                Raw::C(n, a, b, v, ic) => bs.push(mk('C', n, node(a), node(b), *v, 0.0, None, *ic)),
+                Raw::L(n, a, b, v, ic) => bs.push(mk('L', n, node(a), node(b), *v, 0.0, None, Some(*ic))),
+                Raw::V(n, a, b, v, ac) => {
+                    let mut b = mk('V', n, node(a), node(b), *v, 0.0, None, None);
+                    b.ac = *ac;
+                    bs.push(b);
+                }
+                Raw::Sw(n, a, b, ron, vf, g) => bs.push(mk('S', n, node(a), node(b), *ron, *vf, g.clone(), None)),
+                Raw::K(n, turns, wn) => {
+                    let mut b = mk('K', n, 0, 0, 0.0, 0.0, None, None);
+                    b.turns = turns.clone();
+                    b.wn = wn.iter().map(|(p, m)| (node(p), node(m))).collect();
+                    bs.push(b);
+                }
+            }
+        }
+        let elems: Vec<Elem> = bs.iter().filter(|b| matches!(b.kind, 'R' | 'C' | 'L' | 'V'))
+            .map(|b| Elem { kind: b.kind, name: b.name.clone(), a: b.a, b: b.b, v: b.v }).collect();
+        let nn = nodes.len() - 1; // 不含地
+        let vi = |k: usize| if k == 0 { None } else { Some(k - 1) }; // 节点 → z 下标
+        let mut nbr = 0;
+        let mut br_of: Vec<Vec<usize>> = vec![];
+        for b in &bs {
+            let cnt = match b.kind {
+                'L' | 'V' | 'S' => 1,
+                'K' => b.turns.len(),
+                _ => 0,
+            };
+            br_of.push((nn + nbr..nn + nbr + cnt).collect());
+            nbr += cnt;
+        }
+        let n = nn + nbr;
+        let omega: Vec<f64> = bs.iter().filter_map(|b| b.ac.map(|(_, f, _)| 2.0 * std::f64::consts::PI * f)).collect();
+        let nu = 1 + 2 * omega.len();
+        let mut e = DMat::zeros(n, n);
+        let mut m = DMat::zeros(n, n);
+        let mut bv = DMat::zeros(n, nu);
+        let mut n_ac = 0;
+        let mut switches = vec![];
+        let mut cons_rows: Vec<usize> = vec![]; // 只含节点电压的约束行（V 源、变压器电压比）
+        let mut cons_cols: Vec<usize> = vec![]; // 约束电流（V 源电流、绕组电流）
+        let mut at_rows: Vec<usize> = vec![]; // 安匝行
+        let gidx: HashMap<String, usize> = gates.iter().enumerate().map(|(i, g)| (g.name.clone(), i)).collect();
+        let mut probes: Vec<Probe> = vec![];
+        let pz = |name: String, z: Vec<(usize, f64)>| Probe { name, z, zdot: vec![], one: 0.0 };
+        // 节点电压探针
+        for k in 1..=nn {
+            probes.push(pz(format!("v({})", nodes[k]), vec![(k - 1, 1.0)]));
+        }
+        // KCL：离开节点 a 的电流 j，移到右边 → M[a][·] -= 系数
+        let stamp_leave = |m: &mut DMat, nd: usize, col: usize, s: f64| {
+            if let Some(r) = vi(nd) {
+                m.add(r, col, -s);
+            }
+        };
+        for (bi, b) in bs.iter().enumerate() {
+            let (a, bb) = (b.a, b.b);
+            match b.kind {
+                'R' => {
+                    let g = 1.0 / b.v;
+                    for (p, q, s) in [(a, a, 1.0), (a, bb, -1.0), (bb, a, -1.0), (bb, bb, 1.0)] {
+                        if let (Some(r), Some(c)) = (vi(p), vi(q)) {
+                            m.add(r, c, -g * s);
+                        }
+                    }
+                    let mut z = vec![];
+                    if let Some(c) = vi(a) { z.push((c, g)); }
+                    if let Some(c) = vi(bb) { z.push((c, -g)); }
+                    probes.push(pz(format!("i({})", b.name), z));
+                }
+                'C' => {
+                    for (p, q, s) in [(a, a, 1.0), (a, bb, -1.0), (bb, a, -1.0), (bb, bb, 1.0)] {
+                        if let (Some(r), Some(c)) = (vi(p), vi(q)) {
+                            e.add(r, c, b.v * s);
+                        }
+                    }
+                    let mut zd = vec![];
+                    if let Some(c) = vi(a) { zd.push((c, b.v)); }
+                    if let Some(c) = vi(bb) { zd.push((c, -b.v)); }
+                    probes.push(Probe { name: format!("i({})", b.name), z: vec![], zdot: zd, one: 0.0 });
+                }
+                'L' | 'V' | 'S' => {
+                    let r = br_of[bi][0];
+                    // 电流 a→b（V 源：从 + 端流出到外电路，源内部 b→a，所以离开 a 的是 −i）
+                    let s = if b.kind == 'V' { -1.0 } else { 1.0 };
+                    stamp_leave(&mut m, a, r, s);
+                    stamp_leave(&mut m, bb, r, -s);
+                    let vab = |row: usize, k: f64, m: &mut DMat| {
+                        if let Some(c) = vi(a) { m.add(row, c, k); }
+                        if let Some(c) = vi(bb) { m.add(row, c, -k); }
+                    };
+                    match b.kind {
+                        'L' => {
+                            e.set(r, r, b.v);
+                            vab(r, 1.0, &mut m);
+                        }
+                        'V' => {
+                            vab(r, 1.0, &mut m);
+                            bv.set(r, 0, -b.v);
+                            if let Some((amp, _, ph)) = b.ac {
+                                // amp·sin(ωt+ph) = amp·cos(ph)·sin ωt + amp·sin(ph)·cos ωt
+                                bv.set(r, 1 + 2 * n_ac, -amp * ph.cos());
+                                bv.set(r, 2 + 2 * n_ac, -amp * ph.sin());
+                                n_ac += 1;
+                            }
+                            cons_rows.push(r);
+                            cons_cols.push(r);
+                        }
+                        _ => {
+                            let ctl = match &b.gate {
+                                Some(g) => Ctl::Gate(*gidx.get(g).ok_or_else(|| tr!("{}：没有门极 {g}（要先写 GATE 行）", "{}: no gate {g} (add a GATE line)", b.name))?),
+                                None => Ctl::Diode,
+                            };
+                            switches.push(Switch { name: b.name.clone(), a, b: bb, br: r, ron: b.v, vf: b.vf, ctl, inhibit: None });
+                        }
+                    }
+                    probes.push(pz(format!("i({})", b.name), vec![(r, 1.0)]));
+                }
+                'K' => {
+                    let brs = &br_of[bi];
+                    for (k, &(p, q)) in b.wn.iter().enumerate() {
+                        stamp_leave(&mut m, p, brs[k], 1.0);
+                        stamp_leave(&mut m, q, brs[k], -1.0);
+                        probes.push(pz(format!("i({}.{})", b.name, k + 1), vec![(brs[k], 1.0)]));
+                    }
+                    // 电压比：(v_pk − v_mk)/n_k − (v_p1 − v_m1)/n_1 = 0，放在第 k 个绕组的行
+                    let (p0, q0) = b.wn[0];
+                    for k in 1..b.turns.len() {
+                        let row = brs[k];
+                        let (p, q) = b.wn[k];
+                        for (nd, s) in [(p, 1.0 / b.turns[k]), (q, -1.0 / b.turns[k]), (p0, -1.0 / b.turns[0]), (q0, 1.0 / b.turns[0])] {
+                            if let Some(c) = vi(nd) { m.add(row, c, s); }
+                        }
+                        cons_rows.push(row);
+                    }
+                    // 安匝：Σ n_k i_k = 0，放在第 1 个绕组的行
+                    for k in 0..b.turns.len() {
+                        m.set(brs[0], brs[k], b.turns[k]);
+                    }
+                    at_rows.push(brs[0]);
+                    cons_cols.extend(brs.iter().copied());
+                }
+                _ => unreachable!(),
+            }
+        }
+        // MOSFET 组
+        let sw_idx: HashMap<String, usize> = switches.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
+        for (nm, g, single) in &mos {
+            if *single {
+                let d = sw_idx[&format!("{nm}.d")];
+                switches[d].inhibit = Some(gidx[g]);
+            }
+        }
+        let mosfets = mos
+            .into_iter()
+            .map(|(nm, g, _)| Mosfet { ch: sw_idx[&format!("{nm}.ch")], d: sw_idx[&format!("{nm}.d")], name: nm, gate: g })
+            .collect();
+        // 命名探针
+        for (nm, ex, ln) in probe_defs {
+            if probes.iter().any(|p| p.name == nm) {
+                return Err(tr!("第 {ln} 行：.probe {nm} 和自动探针重名，换个名字", "line {ln}: .probe {nm} clashes with an automatic probe; use another name"));
+            }
+            let p = parse_expr(&ex, &probes).map_err(|e| tr!("第 {ln} 行：.probe {nm}：{e}", "line {ln}: .probe {nm}: {e}"))?;
+            probes.push(Probe { name: nm, ..p });
+        }
+        let pidx: HashMap<String, usize> = probes.iter().enumerate().map(|(i, p)| (p.name.clone(), i)).collect();
+        let watch = watch_names
+            .iter()
+            .map(|w| pidx.get(w).copied().ok_or_else(|| tr!(".watch：没有探针 {w}（可用：{}）", ".watch: no probe {w} (available: {})", probes.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(" "))))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // 坐标变换（节点块）：
+        //   1) 约束空间 R：V 源、变压器电压比这些「只含节点电压」的约束行张成的空间（直流源 → 这些坐标是常数）；
+        //   2) 零空间 N 里再对电容矩阵做特征分解：特征值 > 0 的是状态，≈ 0 的是代数量。
+        // 约束电流（V 源电流、绕组电流）只出现在 R 方向的 KCL 和安匝行里，第二步单独解（带电容充电电流）。
+        let all: Vec<usize> = (0..nn).collect();
+        let g = m.sub(&cons_rows, &all);
+        let (lg, vg) = sym_eig(&g.transpose().matmul(&g));
+        let lgmax = lg.iter().fold(0.0f64, |s, v| s.max(v.abs()));
+        let rcols: Vec<usize> = (0..nn).filter(|&j| lg[j] > 1e-10 * lgmax.max(1e-300)).collect();
+        let ncols: Vec<usize> = (0..nn).filter(|&j| lg[j] <= 1e-10 * lgmax.max(1e-300)).collect();
+        if rcols.len() != cons_rows.len() {
+            return Err(tr!("电压源 / 变压器约束线性相关（{} 条约束只有 {} 个独立）：是不是有电压源并联或成环？", "voltage source / transformer constraints are linearly dependent ({} constraints, only {} independent): are voltage sources in parallel or in a loop?", cons_rows.len(), rcols.len()));
+        }
+        let rb = vg.sub(&all, &rcols);
+        let nb = vg.sub(&all, &ncols);
+        let cn = e.sub(&all, &all);
+        let (lam, u) = sym_eig(&nb.transpose().matmul(&cn).matmul(&nb));
+        let nbu = nb.matmul(&u);
+        // 判「有没有电容」的参照量取整个节点电容矩阵的最大元，不能只看零空间块：
+        // 电容全落在约束方向时（浮空副边直接挂电容）零空间块的真实值是 0，只剩 ~1e-38 的舍入，
+        // 拿它自己当参照，噪声就被当成一个 ~1e-31 F 的状态，A 里出现 1e36 的元素。
+        let cmax = cn.a.iter().fold(0.0f64, |s, v| s.max(v.abs()));
+        let lmax = lam.iter().fold(0.0f64, |s, v| s.max(v.abs())).max(cmax);
+        let r = rcols.len();
+        let mut q = DMat::zeros(nn, nn);
+        for i in 0..nn {
+            for j in 0..r {
+                q.set(i, j, rb.at(i, j));
+            }
+            for j in 0..ncols.len() {
+                q.set(i, r + j, nbu.at(i, j));
+            }
+        }
+        let mut t = DMat::eye(n);
+        for i in 0..nn {
+            for j in 0..nn {
+                t.set(i, j, q.at(i, j));
+            }
+        }
+        let mut d_idx = vec![];
+        let mut a_idx: Vec<usize> = (0..r).collect();
+        let mut a_rows = vec![];
+        for j in 0..ncols.len() {
+            if lam[j].abs() > 1e-13 * lmax.max(1e-300) {
+                d_idx.push(r + j);
+            } else {
+                a_idx.push(r + j);
+                a_rows.push(r + j);
+            }
+        }
+        for j in nn..n {
+            if e.at(j, j) != 0.0 {
+                d_idx.push(j);
+            } else {
+                if !cons_cols.contains(&j) {
+                    a_idx.push(j);
+                }
+                if !at_rows.contains(&j) {
+                    a_rows.push(j);
+                }
+            }
+        }
+        let rows2: Vec<usize> = (0..r).chain(at_rows.iter().copied()).collect();
+        if a_idx.len() != a_rows.len() || rows2.len() != cons_cols.len() {
+            return Err(tr!("内部错误：方程数和未知量数对不上（{}/{}，{}/{}）", "internal error: equation and unknown counts do not match ({}/{}, {}/{})", a_rows.len(), a_idx.len(), rows2.len(), cons_cols.len()));
+        }
+        let nd = d_idx.len();
+        // 初始状态
+        let mut x0 = vec![0.0; nd + nu];
+        x0[nd] = 1.0;
+        for k in 0..omega.len() {
+            x0[nd + 2 + 2 * k] = 1.0; // cos(0) = 1
+        }
+        let mut vnode = vec![0.0; nn];
+        // .ic 只接受 v(节点) 和 i(电感)：命名探针、其他支路电流以前只取线性组合第一项、丢系数（还可能把节点下标
+        // 当状态下标用），现在一律报错
+        for (k, v, ln) in &ics {
+            if let Some(nm) = k.strip_prefix("v(").and_then(|s| s.strip_suffix(')')) {
+                let i = if is_gnd(nm) { 0 } else { *nid.get(nm).ok_or_else(|| tr!("第 {ln} 行：.ic {k}：没有节点 {nm}", "line {ln}: .ic {k}: no node {nm}"))? };
+                if i > 0 {
+                    vnode[i - 1] = *v;
+                }
+            } else if let Some(nm) = k.strip_prefix("i(").and_then(|s| s.strip_suffix(')')) {
+                let bi = bs.iter().position(|b| b.kind == 'L' && b.name == nm)
+                    .ok_or_else(|| tr!("第 {ln} 行：.ic {k}：{nm} 不是电感（.ic 的 i() 只接受电感电流）", "line {ln}: .ic {k}: {nm} is not an inductor (i() in .ic only accepts inductor currents)"))?;
+                let r = br_of[bi][0];
+                let kk = d_idx.iter().position(|&d| d == r).ok_or_else(|| tr!("第 {ln} 行：.ic {k}：内部错误，电感电流不是状态", "line {ln}: .ic {k}: internal error, the inductor current is not a state"))?;
+                x0[kk] = *v;
+            } else {
+                return Err(tr!("第 {ln} 行：.ic {k}：只接受 v(节点)=值 和 i(电感)=值（命名探针不能写在 .ic 里）", "line {ln}: .ic {k}: only v(node)=VALUE and i(inductor)=VALUE are accepted (named probes cannot be used in .ic)"));
+            }
+        }
+        for b in &bs {
+            if b.kind == 'C' {
+                if let Some(v) = b.ic {
+                    // 只给单端接地的电容用：另一端是地
+                    if b.b == 0 && b.a > 0 { vnode[b.a - 1] = v; }
+                    if b.a == 0 && b.b > 0 { vnode[b.b - 1] = -v; }
+                }
+            }
+            if b.kind == 'L' {
+                let r = br_of[bs.iter().position(|x| std::ptr::eq(x, b)).unwrap()][0];
+                if let (Some(kk), Some(v)) = (d_idx.iter().position(|&d| d == r), b.ic) {
+                    if v != 0.0 { x0[kk] = v; }
+                }
+            }
+        }
+        for (kk, &d) in d_idx.iter().enumerate() {
+            if d < nn {
+                x0[kk] = (0..nn).map(|i| q.at(i, d) * vnode[i]).sum();
+            }
+        }
+        Ok(Circuit {
+            title, nodes, n, nd, nu, omega, switches, gates, mosfets, probes, elems, parts: vec![], watch, period, x0,
+            e: t.transpose().matmul(&e).matmul(&t), m0: m, b0: bv, t, d_idx, a_idx, a_rows, rows2, c_idx: cons_cols, nr: r, crows: cons_rows,
+        })
+    }
+
+    /// 开关组合（bit i = 第 i 个开关导通）下的线性系统
+    pub fn mode(&self, bits: u64) -> Result<ModeSys, String> {
+        let n = self.n;
+        let nu = self.nu;
+        let mut m = self.m0.clone();
+        let mut b = self.b0.clone();
+        for (i, s) in self.switches.iter().enumerate() {
+            let r = s.br;
+            let on = bits >> i & 1 == 1;
+            let vi = |k: usize| if k == 0 { None } else { Some(k - 1) };
+            if on {
+                // 0 = (va − vb) − Ron·i − Vf
+                if let Some(c) = vi(s.a) { m.add(r, c, 1.0); }
+                if let Some(c) = vi(s.b) { m.add(r, c, -1.0); }
+                m.set(r, r, -s.ron);
+                b.set(r, 0, -s.vf);
+            } else {
+                // 0 = −i（开路）
+                m.set(r, r, -1.0);
+            }
+        }
+        let tt = self.t.transpose();
+        let mt = tt.matmul(&m).matmul(&self.t);
+        let bt = tt.matmul(&b);
+        let (d, a, ar) = (&self.d_idx, &self.a_idx, &self.a_rows);
+        let nd = d.len();
+        let na = a.len();
+        let nx = nd + nu;
+        // 振荡器块 Ω（nu×nu）：d(sin)/dt = ω cos，d(cos)/dt = −ω sin
+        let mut om = DMat::zeros(nu, nu);
+        for (k, &w) in self.omega.iter().enumerate() {
+            om.set(1 + 2 * k, 2 + 2 * k, w);
+            om.set(2 + 2 * k, 1 + 2 * k, -w);
+        }
+        // K = M_aa⁻¹ [M_ad | b_a]
+        let mut rhs = DMat::zeros(na, nx);
+        for (i, &ai) in ar.iter().enumerate() {
+            for (j, &dj) in d.iter().enumerate() {
+                rhs.set(i, j, mt.at(ai, dj));
+            }
+            for u in 0..nu {
+                rhs.set(i, nd + u, bt.at(ai, u));
+            }
+        }
+        let maa = mt.sub(ar, a);
+        // [M_dd | b_d]
+        let mut fd = DMat::zeros(nd, nx);
+        for (i, &di) in d.iter().enumerate() {
+            for (j, &dj) in d.iter().enumerate() {
+                fd.set(i, j, mt.at(di, dj));
+            }
+            for u in 0..nu {
+                fd.set(i, nd + u, bt.at(di, u));
+            }
+        }
+        // 约束坐标 y_R 只由外部输入决定：M[约束行, R]·y_R = −b[约束行]（开关不改这些行）。
+        // 交流源时 y_R 随时间变，节点电容耦合项 E_dR·dy_R/dt 要从状态方程右边减掉
+        // （例：交流源两端各有电容接地——源的一端电位跟着另一端的电容一起动）。
+        let nr = self.nr;
+        if nu > 1 && nr > 0 {
+            let rr: Vec<usize> = (0..nr).collect();
+            let gr = mt.sub(&self.crows, &rr);
+            let bu = bt.sub(&self.crows, &(0..nu).collect::<Vec<_>>());
+            let yr = solve(&gr, &bu.scale(-1.0)).ok_or_else(|| tr!("约束坐标方程奇异", "constraint coordinate equations are singular"))?; // nr × nu
+            let ydr = yr.matmul(&om); // dy_R/dt 的 u 系数
+            let edr = self.e.sub(d, &rr);
+            let corr = edr.matmul(&ydr); // nd × nu
+            for i in 0..nd {
+                for u in 0..nu {
+                    fd.add(i, nd + u, -corr.at(i, u));
+                }
+            }
+        }
+        let mda = mt.sub(d, a);
+        let edd = self.e.sub(d, d);
+        let mut cons = None;
+        // 指数 2 判定：奇异与否只由 solve 判（行列平衡后主元 ≤ 1e-14）。奇异时再找左零空间：
+        // M_aa 行列平衡后 M'·M'ᵀ 的特征值 ≤ NULL_REL·λmax 的方向。修前零空间门槛 1e-18·λmax 低于 Jacobi 自己的舍入
+        // （~eps·λmax），真割集一个零空间向量都找不到（无 Coss 同步 buck 死区报奇异）。
+        // 不拿特征值判奇异：M·Mᵀ 把条件数平方，10 pΩ 串 1 Ω 这种合法电路（σ 比 1e-11）在 λ 上已和 0 分不开。
+        let k_direct = if na > 0 { solve(&maa, &rhs) } else { None };
+        let mut nul_split = None;
+        if na > 0 && k_direct.is_none() {
+            let (dr, dc) = equilibrate(&maa);
+            let mut ms = maa.clone();
+            for i in 0..na {
+                for j in 0..na {
+                    ms.a[i * na + j] *= dr[i] * dc[j];
+                }
+            }
+            let (lw, wv) = sym_eig(&ms.matmul(&ms.transpose()));
+            let lmax = lw.iter().fold(0.0f64, |s, v| s.max(v.abs()));
+            let nul: Vec<usize> = (0..na).filter(|&j| lw[j] <= NULL_REL * lmax).collect();
+            if !nul.is_empty() {
+                let rng: Vec<usize> = (0..na).filter(|&j| lw[j] > NULL_REL * lmax).collect();
+                // W'ᵀ·M' = 0 → (diag(dr)·W')ᵀ·M_aa = 0：还原到原方程，再正交归一（和修前一样每列单位 2-范数）
+                let mut w = DMat::zeros(na, nul.len());
+                for (q, &j) in nul.iter().enumerate() {
+                    for i in 0..na {
+                        w.set(i, q, dr[i] * wv.at(i, j));
+                    }
+                }
+                orthonormalize_cols(&mut w);
+                let mut wp = DMat::zeros(na, rng.len());
+                for (q, &j) in rng.iter().enumerate() {
+                    for i in 0..na {
+                        wp.set(i, q, dr[i] * wv.at(i, j));
+                    }
+                }
+                nul_split = Some((w, wp, nul.len()));
+            }
+        }
+        let k = if na == 0 {
+            rhs
+        } else if let Some(k) = k_direct {
+            k
+        } else if nul_split.is_none() {
+            return Err(tr!("开关组合 [{}] 下代数方程奇异，但找不到约束方向（元件取值跨度过大？）", "algebraic equations are singular for switch state [{}], but no constraint direction was found (element values too far apart?)", self.describe_bits(bits)));
+        } else {
+            // 指数 2：电感割集（如两只整流管都关断时 Lr、Lm 串联）或电容环。
+            // M_aa 的左零空间 W 给出状态约束 C·[x;1] = W^T [M_ad | b_a] = 0；把这几行换成它的导数 C_x·dx/dt = 0。
+            let (w, wp, nnul) = nul_split.take().unwrap();
+            let nul: Vec<usize> = (0..nnul).collect();
+            let c = w.transpose().matmul(&rhs); // k × (nd+nu)
+            let krows: Vec<usize> = (0..nul.len()).collect();
+            let cx = c.sub(&krows, &(0..nd).collect::<Vec<_>>());
+            let g = solve(&edd.transpose(), &cx.transpose()).ok_or_else(|| tr!("E_dd 奇异", "E_dd is singular"))?.transpose(); // C_x E⁻¹
+            let top = wp.transpose().matmul(&maa);
+            let bot = g.matmul(&mda);
+            let rtop = wp.transpose().matmul(&rhs);
+            // 求导后的约束：C_x·dx/dt + C_u·Ω·u = 0（交流源进约束时 C_u ≠ 0）
+            let mut rbot = g.matmul(&fd);
+            let cuo = c.sub(&krows, &(nd..nx).collect::<Vec<_>>()).matmul(&om);
+            for i in 0..rbot.r {
+                for u in 0..nu {
+                    rbot.add(i, nd + u, cuo.at(i, u));
+                }
+            }
+            let mut s = DMat::zeros(na, na);
+            let mut rr = DMat::zeros(na, nx);
+            for i in 0..top.r {
+                s.a[i * na..(i + 1) * na].copy_from_slice(&top.a[i * na..(i + 1) * na]);
+                rr.a[i * nx..(i + 1) * nx].copy_from_slice(&rtop.a[i * nx..(i + 1) * nx]);
+            }
+            for i in 0..bot.r {
+                let ii = top.r + i;
+                s.a[ii * na..(ii + 1) * na].copy_from_slice(&bot.a[i * na..(i + 1) * na]);
+                rr.a[ii * nx..(ii + 1) * nx].copy_from_slice(&rbot.a[i * nx..(i + 1) * nx]);
+            }
+            let k = solve(&s, &rr).ok_or_else(|| tr!("开关组合 [{}] 下方程奇异（高阶指数或节点悬空）", "equations are singular for switch state [{}] (high-index problem or floating node)", self.describe_bits(bits)))?;
+            // 进入这个开关组合时把状态投影到约束面上（按 E 加权最小改动 = 磁链 / 电荷守恒）：
+            // x ← x − E⁻¹C_xᵀ (C_x E⁻¹ C_xᵀ)⁻¹ C [x;1]
+            let ginv_ct = g.transpose(); // E⁻ᵀ C_xᵀ = E⁻¹ C_xᵀ（E 对称）
+            let mmat = cx.matmul(&ginv_ct);
+            let lam = solve(&mmat, &c).ok_or_else(|| tr!("约束投影奇异", "constraint projection is singular"))?; // k × (nd+1)
+            let corr = ginv_ct.matmul(&lam); // nd × (nd+nu)
+            let mut p = DMat::eye(nx);
+            for i in 0..nd {
+                for j in 0..nx {
+                    p.add(i, j, -corr.at(i, j));
+                }
+            }
+            cons = Some((c, p));
+            k
+        };
+        // F = [M_dd | b_d] − M_da K
+        let mut f = fd;
+        let corr = mda.matmul(&k);
+        for i in 0..f.a.len() {
+            f.a[i] -= corr.a[i];
+        }
+        let ad = solve(&edd, &f).ok_or_else(|| tr!("E_dd 奇异", "E_dd is singular"))?;
+        let mut aa = DMat::zeros(nx, nx);
+        for i in 0..nd {
+            for j in 0..nx {
+                aa.set(i, j, ad.at(i, j));
+            }
+        }
+        for i in 0..nu {
+            for j in 0..nu {
+                aa.set(nd + i, nd + j, om.at(i, j));
+            }
+        }
+        // y（变换坐标）= Y [x;u]，z = T y
+        let mut y = DMat::zeros(n, nx);
+        for (kk, &dk) in d.iter().enumerate() {
+            y.set(dk, kk, 1.0);
+        }
+        for (kk, &ak) in a.iter().enumerate() {
+            for j in 0..nx {
+                y.set(ak, j, -k.at(kk, j));
+            }
+        }
+        // 第二步：约束电流。M_rc·y_c = E_r·(dy/dt) − M_r·y（y 里约束电流那几行此时还是 0）− b_r。
+        // dy/dt = Y·A 含代数坐标的导数：交流源两端的电容（电压跟着源走）充电电流就在这里。
+        if !self.c_idx.is_empty() {
+            let r2 = &self.rows2;
+            let alln: Vec<usize> = (0..n).collect();
+            let mut rhs2 = self.e.sub(r2, &alln).matmul(&y.matmul(&aa));
+            let my = mt.sub(r2, &alln).matmul(&y);
+            for i in 0..r2.len() {
+                for j in 0..nx {
+                    rhs2.add(i, j, -my.at(i, j));
+                }
+                for u in 0..nu {
+                    rhs2.add(i, nd + u, -bt.at(r2[i], u));
+                }
+            }
+            let yc = solve(&mt.sub(r2, &self.c_idx), &rhs2).ok_or_else(|| tr!("约束电流方程奇异（电压源短路？）", "constraint current equations are singular (shorted voltage source?)"))?;
+            for (kk, &ck) in self.c_idx.iter().enumerate() {
+                for j in 0..nx {
+                    y.set(ck, j, yc.at(kk, j));
+                }
+            }
+        }
+        let z = self.t.matmul(&y);
+        let zdot = z.matmul(&aa);
+        let mut p = DMat::zeros(self.probes.len(), nx);
+        for (pi, pr) in self.probes.iter().enumerate() {
+            for &(c, s) in &pr.z {
+                for j in 0..nx {
+                    p.add(pi, j, s * z.at(c, j));
+                }
+            }
+            for &(c, s) in &pr.zdot {
+                for j in 0..nx {
+                    p.add(pi, j, s * zdot.at(c, j));
+                }
+            }
+            p.add(pi, nd, pr.one);
+        }
+        Ok(ModeSys { a: aa, z, p, cons })
+    }
+
+    pub fn describe_bits(&self, bits: u64) -> String {
+        self.switches.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1).map(|(_, s)| s.name.as_str()).collect::<Vec<_>>().join(",")
+    }
+
+    pub fn probe_index(&self, name: &str) -> Option<usize> {
+        self.probes.iter().position(|p| p.name == name)
+    }
+}
+
+/// 线性组合表达式：项之间 + / −，每项 [系数*]探针名，探针名可以是 v(a,b)。
+fn parse_expr(ex: &str, probes: &[Probe]) -> Result<Probe, String> {
+    let mut out = Probe { name: String::new(), z: vec![], zdot: vec![], one: 0.0 };
+    let mut terms: Vec<(f64, String)> = vec![];
+    let mut depth = 0;
+    let mut cur = String::new();
+    let mut sign = 1.0;
+    for ch in ex.chars() {
+        match ch {
+            '(' => { depth += 1; cur.push(ch); }
+            ')' => { depth -= 1; cur.push(ch); }
+            '+' | '-' if depth == 0 && !cur.trim().is_empty() && !cur.trim_end().ends_with(['e', 'E', '*']) => {
+                terms.push((sign, cur.trim().to_string()));
+                cur.clear();
+                sign = if ch == '-' { -1.0 } else { 1.0 };
+            }
+            '-' if depth == 0 && cur.trim().is_empty() => sign = -sign,
+            '+' if depth == 0 && cur.trim().is_empty() => {}
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.trim().is_empty() {
+        terms.push((sign, cur.trim().to_string()));
+    }
+    for (s, t) in terms {
+        let (coef, name) = match t.split_once('*') {
+            Some((c, n)) => (parse_num(c)?, n.trim().to_string()),
+            None => (1.0, t),
+        };
+        let c = s * coef;
+        let mut add = |p: &Probe, k: f64| {
+            out.z.extend(p.z.iter().map(|&(i, v)| (i, v * k)));
+            out.zdot.extend(p.zdot.iter().map(|&(i, v)| (i, v * k)));
+            out.one += p.one * k;
+        };
+        if let Some(inner) = name.strip_prefix("v(").and_then(|s| s.strip_suffix(')')).filter(|s| s.contains(',')) {
+            let (a, b) = inner.split_once(',').unwrap();
+            for (nm, k) in [(a.trim(), c), (b.trim(), -c)] {
+                if is_gnd(nm) { continue; }
+                let p = probes.iter().find(|p| p.name == format!("v({nm})")).ok_or_else(|| tr!("没有节点 {nm}", "no node {nm}"))?;
+                add(p, k);
+            }
+        } else if let Ok(v) = parse_num(&name) {
+            out.one += c * v;
+        } else {
+            let p = probes.iter().find(|p| p.name == name).ok_or_else(|| tr!("没有探针 {name}", "no probe {name}"))?;
+            add(p, c);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_lookup() {
+        let c = Circuit::parse("V V1 a 0 10\nR R1 a 0 1k\n").unwrap();
+        assert!(c.probe_index("v(a)").is_some() && c.probe_index("nope").is_none());
+    }
+
+    #[test]
+    fn rc_decay() {
+        // V 10 V → R 1k → C 1u：电容电压 10(1−e^{−t/1ms})
+        let c = Circuit::parse("V V1 a 0 10\nR R1 a b 1k\nC C1 b 0 1u\n").unwrap();
+        assert_eq!(c.nd, 1);
+        let ms = c.mode(0).unwrap();
+        let e = crate::dmat::expm(&ms.a, 1e-3);
+        let x = e.matvec(&c.x0);
+        let vb = ms.p.row_dot(c.probes.iter().position(|p| p.name == "v(b)").unwrap(), &x);
+        assert!((vb - 10.0 * (1.0 - (-1f64).exp())).abs() < 1e-10, "vb={vb}");
+    }
+
+    #[test]
+    fn cap_loop_two_coss() {
+        // 两颗电容串在电压源上（电容环）：节点 sw 的状态 = 两电容并联对 sw 充电
+        let c = Circuit::parse("V V1 vin 0 400\nC C1 vin sw 200p\nC C2 sw 0 200p\nR R1 sw 0 1k\n").unwrap();
+        assert_eq!(c.nd, 1);
+        let ms = c.mode(0).unwrap();
+        // dv/dt = (−v/R)/(2C) → τ = R·2C = 400 ns
+        assert!((ms.a.at(0, 0) + 1.0 / 400e-9).abs() < 1e-6 / 400e-9, "a={}", ms.a.at(0, 0));
+    }
+
+    #[test]
+    fn inductor_cutset_series() {
+        // 两电感串联、中间节点无电容（电感割集，指数 2）：等效 L1+L2，τ = 4 mH / 1 Ω
+        let c = Circuit::parse("V V1 a 0 10\nR R1 a b 1\nL L1 b m 1m\nL L2 m 0 3m\n").unwrap();
+        let ms = c.mode(0).unwrap();
+        assert!(ms.cons.is_some());
+        let x = crate::dmat::expm(&ms.a, 4e-3).matvec(&c.x0);
+        let p = |n: &str| ms.p.row_dot(c.probes.iter().position(|p| p.name == n).unwrap(), &x);
+        let ex = 10.0 * (1.0 - (-1f64).exp());
+        assert!((p("i(L1)") - ex).abs() < 1e-9 && (p("i(L2)") - ex).abs() < 1e-9, "{} {}", p("i(L1)"), p("i(L2)"));
+        // 中间节点电压 = 10·e^{-1}·3/4
+        assert!((p("v(m)") - 7.5 * (-1f64).exp()).abs() < 1e-9, "vm={}", p("v(m)"));
+    }
+
+    #[test]
+    fn transformer_ratio() {
+        // 10 V → 变压器 2:1 → 负载 1 Ω：副边 5 V，原边电流 2.5 A
+        let c = Circuit::parse("V V1 a 0 10\nK T 2:1 a 0 s 0\nR RL s 0 1\n").unwrap();
+        let ms = c.mode(0).unwrap();
+        let x = c.x0.clone();
+        let p = |n: &str| ms.p.row_dot(c.probes.iter().position(|p| p.name == n).unwrap(), &x);
+        assert!((p("v(s)") - 5.0).abs() < 1e-12);
+        assert!((p("i(V1)") - 2.5).abs() < 1e-12);
+    }
+
+    // ---- GATE 时刻表 ----
+
+    /// 跑到各时刻，读门极 G 的状态
+    fn gate_states(net: &str, ts: &[f64]) -> Vec<bool> {
+        let c = Circuit::parse(net).unwrap();
+        let mut s = crate::sim::Sim::new(&c, 1e-6).unwrap();
+        let mut out = vec![s.s.gate_on[0]];
+        for &t in ts {
+            s.run_until(t).unwrap();
+            out.push(s.s.gate_on[0]);
+        }
+        out
+    }
+    const GNET: &str = "V V1 a 0 1\nS S1 a b gate=G ron=1\nR R1 b 0 1\n";
+
+    #[test]
+    fn gate_full_duty_stays_on() {
+        // off = period（on = 0）：100 % 占空比，常开（修前第一个周期后永远关断）
+        let st = gate_states(&format!("{GNET}GATE G period=10u on=0 off=10u\n"), &[5e-6, 25e-6, 50e-6]);
+        assert_eq!(st, vec![true; 4]);
+    }
+
+    #[test]
+    fn gate_on_eq_off_stays_off() {
+        // on == off：0 % 占空比，常关（修前 t=0 判成开、第一个 off 边沿后才关）
+        let st = gate_states(&format!("{GNET}GATE G period=10u on=3u off=3u\n"), &[1e-6, 4e-6, 25e-6]);
+        assert_eq!(st, vec![false; 4]);
+    }
+
+    #[test]
+    fn gate_wrap_initial_state_matches_schedule() {
+        // on > off：跨周期导通；t=0 在导通段里，初始状态和刻度时刻表一致
+        let st = gate_states(&format!("{GNET}GATE G period=10u on=6u off=2u\n"), &[1e-6, 3e-6, 7e-6, 13e-6]);
+        assert_eq!(st, vec![true, true, false, true, false]);
+        // on = period 等同 on = 0
+        let st = gate_states(&format!("{GNET}GATE G period=10u on=10u off=4u\n"), &[1e-6, 5e-6, 11e-6]);
+        assert_eq!(st, vec![true, true, false, true]);
+    }
+
+    #[test]
+    fn gate_bad_params_rejected() {
+        for (g, want) in [
+            ("period=0 on=0 off=5u", "period"),
+            ("period=-10u on=0 off=5u", "period"),
+            ("period=10u on=12u off=5u", "on"),
+            ("period=10u on=0 off=-1u", "off"),
+        ] {
+            let e = Circuit::parse(&format!("{GNET}GATE G {g}\n")).err().unwrap_or_else(|| panic!("{g} 应报错"));
+            assert!(e.contains("line 4") && e.contains("G") && e.contains(want), "{g}: {e}");
+        }
+    }
+
+    // ---- 拒绝错误输入 ----
+
+    fn perr(net: &str) -> String {
+        Circuit::parse(net).err().unwrap_or_else(|| panic!("应报错：{net}"))
+    }
+
+    #[test]
+    fn unknown_key_rejected() {
+        let e = perr(&format!("{GNET}S S2 a b gate=G rds=5\nGATE G period=10u on=0 off=5u\n"));
+        assert!(e.contains("line 4") && e.contains("S2") && e.contains("rds") && e.contains("ron"), "{e}");
+        // 等号两边有空格：拆成三个 token，不能静默丢掉
+        let e = perr(&format!("{GNET}M Q1 a b gate=G ron = 0.16\nGATE G period=10u on=0 off=5u\n"));
+        assert!(e.contains("line 4") && e.contains("Q1"), "{e}");
+        // 多余的值
+        let e = perr("V V1 a 0 1\nR R1 a 0 1k 2k\n");
+        assert!(e.contains("line 2") && e.contains("R1"), "{e}");
+        // 不适用的键：电阻没有 ic，电压源没有 ic
+        assert!(perr("V V1 a 0 1\nR R1 a 0 1k ic=1\n").contains("ic"));
+        assert!(perr("V V1 a 0 1 ic=3\nR R1 a 0 1k\n").contains("line 1"));
+        // GATE 拼错键名
+        let e = perr(&format!("{GNET}GATE G period=10u on=0 of=5u\n"));
+        assert!(e.contains("line 4") && e.contains("of"), "{e}");
+    }
+
+    #[test]
+    fn duplicate_names_rejected() {
+        let e = perr("V V1 a 0 1\nR R1 a 0 1\nR R1 a 0 100\n");
+        assert!(e.contains("R1") && e.contains("line 3") && e.contains("line 2"), "{e}");
+        let e = perr(&format!("{GNET}GATE G period=10u on=0 off=5u\nGATE G period=10u on=1u off=5u\n"));
+        assert!(e.contains("line 5") && e.contains("G"), "{e}");
+        let e = perr("V V1 a 0 1\nR R1 a 0 1\n.probe v(a) = i(R1)\n");
+        assert!(e.contains("line 3") && e.contains("v(a)"), "{e}");
+        let e = perr("V V1 a 0 1\nR R1 a 0 1\n.probe x = i(R1)\n.probe x = i(V1)\n");
+        assert!(e.contains("line 4") && e.contains("x"), "{e}");
+    }
+
+    #[test]
+    fn zero_resistance_rejected() {
+        let e = perr("V V1 a 0 1\nR R1 a b 0\nR R2 b 0 1\n");
+        assert!(e.contains("line 2") && e.contains("R1"), "{e}");
+    }
+
+    #[test]
+    fn ground_name_case_insensitive() {
+        // GND / Gnd / gnd / 0 都是地
+        let c = Circuit::parse("V V1 a GND 10\nR R1 a b 1k\nC C1 b Gnd 1u\nR R2 b gnd 1k\n").unwrap();
+        assert_eq!(c.nodes, vec!["0", "a", "b"]);
+        assert!(c.probe_index("v(GND)").is_none());
+        let p = parse_expr("v(b,GND)", &c.probes).unwrap();
+        assert_eq!(p.z.len(), 1);
+    }
+
+    #[test]
+    fn floating_cap_ic_rejected() {
+        let e = perr("V V1 a 0 1\nR R1 a b 1k\nC C1 b c 1u ic=5\nR R2 c 0 1k\n");
+        assert!(e.contains("line 3") && e.contains("C1"), "{e}");
+        // 单端接地照常
+        let c = Circuit::parse("V V1 a 0 1\nR R1 a b 1k\nC C1 0 b 1u ic=5\n").unwrap();
+        assert!((c.x0[0] + 5.0).abs() < 1e-12 || (c.x0[0] - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ic_only_node_voltage_and_inductor_current() {
+        let base = "V V1 a 0 10\nR R1 a b 1\nL L1 b m 1m\nL L2 m 0 3m\nR R2 m 0 5\n.probe ip = i(L1) - i(L2)\n.probe x = 2*i(L1)\n";
+        // i(电感) 照常
+        let c = Circuit::parse(&format!("{base}.ic i(L1)=3\n")).unwrap();
+        let ms = c.mode(0).unwrap();
+        let v = |n: &str| ms.p.row_dot(c.probe_index(n).unwrap(), &c.x0);
+        assert!((v("i(L1)") - 3.0).abs() < 1e-12 && v("i(L2)").abs() < 1e-12);
+        // 命名探针、非电感电流：报错，不再静默只取第一项
+        for k in ["ip", "x", "i(R1)", "i(V1)"] {
+            let e = perr(&format!("{base}.ic {k}=3\n"));
+            assert!(e.contains("line 8") && e.contains(k), "{k}: {e}");
+        }
+    }
+}

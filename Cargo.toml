@@ -1,0 +1,34 @@
+[package]
+name = "ohmseek"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Fast piecewise-exact simulator for power electronics: text netlist in, waveforms out"
+keywords = ["power-electronics", "simulation", "circuit", "converter"]
+categories = ["simulation", "science", "command-line-utilities"]
+readme = "README.md"
+# examples/ 里是网表、布局和 C 控制代码，不是 Rust 例子程序
+autoexamples = false
+
+[dependencies]
+
+[[bin]]
+name = "ohmseek"
+path = "src/bin/ohmseek.rs"
+
+[[bin]]
+name = "ohmseek_ac"
+path = "src/bin/ohmseek_ac.rs"
+
+[[bin]]
+name = "totem_pfc"
+path = "src/bin/totem_pfc.rs"
+
+[[bin]]
+name = "dump_mode"
+path = "src/bin/dump_mode.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

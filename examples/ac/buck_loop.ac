@@ -1,0 +1,11 @@
+# 同步 buck 闭环：Type III 数字补偿（ohmseek_ac design 的 ctl 行），断环注入测环路增益 T = -B/A
+#   ohmseek_ac sweep examples/ac/buck_loop.ac -o buck_loop.csv
+# ctl 行由下面命令生成（fc 5 kHz、PM 50°、fs 100 kHz、delay 1、预畸变 Tustin）：
+#   ohmseek_ac design buck_reg_lin.csv --col "v(vo)@tk" --type t3 --fc 5k --pm 50 --fs 100k --delay 1 --probe "v(vo)" --ref 4.72
+netlist buck_ext.cir
+period 10u
+pwm GH GL d=0.4 dead=0 mode=regular
+ctl probe=v(vo) ref=4.72 b=1.530531952884357e-1,-1.3576781746411393e-1,-1.5256515535244075e-1,1.3625585740010884e-1 a=1e0,-1.1466181114882452e0,1.5199232914234026e-1,-5.374217654094938e-3 delay=1
+inject loop amp=1e-3
+out v(vo)
+sweep 200 30k 15 log
