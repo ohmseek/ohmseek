@@ -748,7 +748,9 @@ impl Circuit {
         let cn = e.sub(&all, &all);
         // 哪些方向没有电容只看接法、和容值无关，所以按「每颗电容都是 1」分。直接拿真实电容矩阵做特征分解的话，
         // 470 µF 和 100 pF 在一起时小电容那边的方向只准到 1e-14 ~ 1e-9，没有电容的方向里会混进别的节点，
-        // 代数方程该全 0 的行就不是 0 了（见 mode() 的判秩）。真实容值只在有电容的子空间里用来取状态坐标。
+        // 代数方程该全 0 的行就不是 0 了（见 mode() 的判秩）。
+        // 有电容的方向（状态坐标）反过来必须直接取真实电容矩阵的特征向量：先按单位电容转一次，1 F 和 200 pF 的节点
+        // 就混在一起，小电容那边的有效位再也分不回来（1 F 计电荷电容的电压差到 1e-2）。最后对没有电容的方向正交化。
         let mut c1 = DMat::zeros(nn, nn);
         for b in bs.iter().filter(|b| b.kind == 'C' && b.v != 0.0) {
             for (p, q, s) in [(b.a, b.a, 1.0), (b.a, b.b, -1.0), (b.b, b.a, -1.0), (b.b, b.b, 1.0)] {
@@ -763,10 +765,23 @@ impl Circuit {
         let l1max = l1.iter().fold(1.0f64, |s, v| s.max(v.abs()));
         let alln: Vec<usize> = (0..nc).collect();
         let (capd, free): (Vec<usize>, Vec<usize>) = (0..nc).partition(|&j| l1[j] > 1e-10 * l1max);
-        let nbc = nb.matmul(&u1.sub(&alln, &capd));
         let nbf = nb.matmul(&u1.sub(&alln, &free));
-        let (_, uc) = sym_eig(&nbc.transpose().matmul(&cn).matmul(&nbc));
-        let nbc = nbc.matmul(&uc);
+        let (lam, u) = sym_eig(&nb.transpose().matmul(&cn).matmul(&nb));
+        let mut big = alln.clone(); // 特征值最大的 capd.len() 个（保持原来的列序）
+        big.sort_by(|&i, &j| lam[j].abs().total_cmp(&lam[i].abs()));
+        big.truncate(capd.len());
+        big.sort_unstable();
+        let mut nbc = nb.matmul(&u.sub(&alln, &big));
+        let leak = nbf.matmul(&nbf.transpose().matmul(&nbc));
+        for j in 0..nbc.c {
+            for i in 0..nn {
+                nbc.add(i, j, -leak.at(i, j));
+            }
+            let len = (0..nn).map(|i| nbc.at(i, j).powi(2)).sum::<f64>().sqrt();
+            for i in 0..nn {
+                nbc.set(i, j, nbc.at(i, j) / len);
+            }
+        }
         let r = rcols.len();
         let mut q = DMat::zeros(nn, nn);
         for i in 0..nn {

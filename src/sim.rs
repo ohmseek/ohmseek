@@ -1289,6 +1289,33 @@ R RL vo 0 1.5625
     }
 
     #[test]
+    fn large_and_tiny_caps_keep_charge_accuracy() {
+        // 浮地母线串 1 F 电容计电荷，同一电路里还有 200 pF 的 Coss：两种容值差 10 个数量级，计电荷那颗的电压不能丢位。
+        // 等价电路换元件顺序，v(q) 应该不变；而且 1 F × Δv(q) 就是母线送出的电荷（母线送出的平均电流 × 400 V ≈ 输出功率）。
+        let head = "GATE G1 period=11u on=0 off=5.2u
+GATE G2 period=11u on=5.5u off=10.7u
+GATE GS1 period=11u on=0.3u off=4.6u
+GATE GS2 period=11u on=5.8u off=10.1u
+.ic v(b)=200 v(sw)=200 v(vin)=400 v(q)=0 v(vo)=48 v(c)=48
+";
+        let mut el = vec!["V Vg vin q 400", "C CQ q 0 1", "M Q1 vin sw gate=G1 ron=160m vf=0.7 rd=1m coss=200p",
+            "M Q2 sw 0 gate=G2 ron=160m vf=0.7 rd=1m coss=200p", "L LR sw a 23u", "L LM a b 220u", "C CR b 0 66n",
+            "K T 16:4:4 a b s1 0 0 s2", "M SR1 vo s1 gate=GS2 ron=3.8m vf=0.7 rd=1m coss=2.3n",
+            "M SR2 vo s2 gate=GS1 ron=3.8m vf=0.7 rd=1m coss=2.3n", "R ESR vo c 3.3m", "C Co c 0 1320u", "R RL vo 0 4.823"];
+        let run = |el: &[&str]| {
+            let c = Circuit::parse(&format!("{}\n{head}", el.join("\n"))).unwrap();
+            let mut s = Sim::new(&c, 11e-6 / 400.0).unwrap();
+            s.run_until(1.1e-3).unwrap();
+            probe(&s, "v(q)")
+        };
+        let q1 = run(&el);
+        el.reverse();
+        let q2 = run(&el);
+        assert!(q1.abs() > 1e-4, "{q1}");
+        assert!((q1 - q2).abs() < 1e-5 * q1.abs(), "{q1} {q2}");
+    }
+
+    #[test]
     fn three_phase_rectifier_no_capacitors() {
         // 三相二极管整流桥，一颗电容都没有，输出只经 1 MΩ 接地。以前 1 MΩ 被当成断开，t = 0 就报奇异。
         // 平均值对教科书公式：3√3·Vm/π − 3ωL·Id/π（换相重叠）− 2Vf − 2Ron·Id

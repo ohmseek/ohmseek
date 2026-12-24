@@ -376,16 +376,16 @@ R Rg2 neg 0 1g
         assert_eq!(feed(1e-9, 6, &seq).0, PssStep::Stalled);
     }
 
-    /// LLC 400 V → 24 V、16 A（hmax = T/4000）的打靶，残差停在刻度量化底（~2.5e-9 > tol 1e-9）：
+    /// LLC 400 V → 24 V、16 A（hmax = T/4000）的打靶，残差停在刻度量化底（1e-9 上下跳，tol 取 1e-11 保证够不着）：
     /// 判收敛（floor_limited），状态停在残差最小那次；只给 3 次迭代时判没收敛。
     #[test]
     fn pss_floor_limited_llc() {
         let c = Circuit::parse(LLC_24V).unwrap();
         let p = c.period.unwrap();
         let mut s = Sim::new(&c, p / 4000.0).unwrap();
-        let r = s.pss(p, 20, 1e-9).unwrap();
+        let r = s.pss(p, 20, 1e-11).unwrap();
         assert!(r.converged && r.floor_limited, "{r:?}");
-        assert!(r.residual >= 1e-9 && r.residual < 1e-8 && r.floor_ratio <= 1.0, "{r:?}");
+        assert!(r.residual >= 1e-11 && r.residual < 1e-8 && r.floor_ratio <= 1.0, "{r:?}");
         assert!(r.iters < 30, "停在残差底要提前停：{r:?}");
         let mut s = Sim::new(&c, p / 4000.0).unwrap();
         let r = s.pss_with(p, 20, 1e-9, 3).unwrap();
