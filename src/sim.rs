@@ -249,7 +249,7 @@ const OSC_DAMP: f64 = 0.5;
 const MIN_OSC: i64 = 4;
 
 /// 打靶来回跳时一次最多补跑这么多个周期
-const MAX_REWARM: usize = 320;
+const MAX_REWARM: usize = 1280;
 
 /// 开关组合的子步上限（刻度）：OSC_PHASE / 最快欠阻尼模态的 |Im λ|；没有振荡模态（或特征值不收敛）不限
 fn osc_step(a: &DMat) -> i64 {
@@ -959,7 +959,7 @@ impl<'c> Sim<'c> {
     ///   「残差底」以内（事件时刻只能求到 1 个刻度，x(T) 沿轨迹方向有几个 |ẋⱼ|·TICK 的量化噪声，再加舍入），
     ///   也算收敛（floor_limited = true）——tol 比仿真器能分辨的还小，再迭代也不会更好；
     /// - 停滞在残差底以上：两只管子几乎同时过零时，周期映射在两种先后次序之间有折点，牛顿会在两边来回跳。
-    ///   这时回到残差最小那次，补跑一段瞬态（warm 个周期起，每次翻倍）再继续牛顿；
+    ///   这时回到残差最小那次，补跑一段瞬态（warm 个周期起，每次乘 4）再继续牛顿；
     /// - maxit 次用完仍停滞在残差底以上、或还在下降：没收敛（converged = false，命令行非 0 退出）。
     ///
     /// 没收敛也返回 Ok（调用方看 converged）；打靶周期不是各门极周期、交流源周期的整数倍
@@ -1015,7 +1015,7 @@ impl<'c> Sim<'c> {
                 if dbg {
                     eprintln!("[pss] no progress in {} iterations, ran {rewarm} more periods", prog.1);
                 }
-                rewarm = (2 * rewarm).min(MAX_REWARM.max(warm));
+                rewarm = (4 * rewarm).min(MAX_REWARM.max(warm));
                 prog = (f64::INFINITY, 0);
                 continue;
             }
