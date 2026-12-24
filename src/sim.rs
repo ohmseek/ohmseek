@@ -248,6 +248,9 @@ const OSC_DAMP: f64 = 0.5;
 /// 子步上限小于这么多刻度（约 3.6 fs）就报错
 const MIN_OSC: i64 = 4;
 
+/// 打靶来回跳时一次最多补跑这么多个周期
+const MAX_REWARM: usize = 320;
+
 /// 开关组合的子步上限（刻度）：OSC_PHASE / 最快欠阻尼模态的 |Im λ|；没有振荡模态（或特征值不收敛）不限
 fn osc_step(a: &DMat) -> i64 {
     let w = eigvals(a).map_or(0.0, |ev| {
@@ -955,7 +958,9 @@ impl<'c> Sim<'c> {
     /// - 否则残差停滞（连续 PSS_STALL 次没降到此前最好值的一半以下）时，如果残差最小那次每个分量都在
     ///   「残差底」以内（事件时刻只能求到 1 个刻度，x(T) 沿轨迹方向有几个 |ẋⱼ|·TICK 的量化噪声，再加舍入），
     ///   也算收敛（floor_limited = true）——tol 比仿真器能分辨的还小，再迭代也不会更好；
-    /// - 停滞在残差底以上、或 maxit 次用完还在下降：没收敛（converged = false，命令行非 0 退出）。
+    /// - 停滞在残差底以上：两只管子几乎同时过零时，周期映射在两种先后次序之间有折点，牛顿会在两边来回跳。
+    ///   这时回到残差最小那次，补跑一段瞬态（warm 个周期起，每次翻倍）再继续牛顿；
+    /// - maxit 次用完仍停滞在残差底以上、或还在下降：没收敛（converged = false，命令行非 0 退出）。
     ///
     /// 没收敛也返回 Ok（调用方看 converged）；打靶周期不是各门极周期、交流源周期的整数倍
     /// （check_pss_period）、雅可比奇异、仿真出错时返回 Err。
@@ -972,6 +977,9 @@ impl<'c> Sim<'c> {
         // 残差最小的那次迭代起点、它离残差底几倍
         let mut best: Option<(State, f64)> = None;
         let dbg = self.trace || std::env::var("OHMSEEK_PSS_TRACE").is_ok();
+        // 来回跳的判断：(上次有进展时的残差, 之后又迭代了几次)；下次补跑几个周期
+        let mut prog = (f64::INFINITY, 0);
+        let mut rewarm = warm.max(20);
         let verdict = loop {
             let base = self.s.clone();
             self.run_until_tk(base.tk + pt)?;
@@ -996,6 +1004,20 @@ impl<'c> Sim<'c> {
             }
             if step != PssStep::Continue {
                 break step;
+            }
+            prog = if res < 0.5 * prog.0 { (res, 0) } else { (prog.0, prog.1 + 1) };
+            if prog.1 >= checks::PSS_STALL && ratio > 1.0 {
+                self.s = best.as_ref().map(|(s, _)| s.clone()).unwrap_or(base);
+                for _ in 0..rewarm {
+                    let t1 = self.s.tk + pt;
+                    self.run_until_tk(t1)?;
+                }
+                if dbg {
+                    eprintln!("[pss] no progress in {} iterations, ran {rewarm} more periods", prog.1);
+                }
+                rewarm = (2 * rewarm).min(MAX_REWARM.max(warm));
+                prog = (f64::INFINITY, 0);
+                continue;
             }
             // 雅可比 Φ（有限差分）
             let mut jm = DMat::zeros(nd, nd);
@@ -1228,6 +1250,41 @@ R RL vo 0 1.875
         let c = slr("L Lr a x1 50u\nR Rr x1 x 1u\nC Cr x y 50n");
         for (p, q) in c.iter().zip(&b) {
             assert!((p - q).abs() < 1e-4 * (1.0 + q.abs()), "{c:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn pss_simultaneous_turn_off_converges() {
+        // 半桥串联谐振、电流断续、没有 Coss：原边体二极管和整流管几乎同时过零。只靠牛顿时在 2e-2 和 5e-1 之间来回跳，
+        // 收不收敛看舍入。
+        let net = |tank: &str| format!("V Vg vin 0 400
+GATE HS period=16.6667u on=0 off=4.7u
+GATE LS period=16.6667u on=8.33335u off=13.03335u
+M Q1 vin sw gate=HS ron=50m vf=0.7 rd=20m
+M Q2 sw 0 gate=LS ron=50m vf=0.7 rd=20m
+{tank}
+L Lm a b 20m
+C Cr b 0 10n
+K T 8:1:1 a b s1 0 0 s2
+D D1 s1 vo vf=0.5
+D D2 s2 vo vf=0.5
+C Co vo 0 470u
+R RL vo 0 1.5625
+.ic v(vo)=12 v(b)=200 v(sw)=200
+");
+        for tank in ["L Lr sw a 100u", "L Lr sw m 50u\nL Lr2 m a 50u"] {
+            for warm in [5, 20, 23] {
+                let c = Circuit::parse(&net(tank)).unwrap();
+                let t = 16.6667e-6;
+                let mut s = Sim::new(&c, t / 400.0).unwrap();
+                let r = s.pss(t, warm, 1e-9).unwrap();
+                assert!(r.converged, "{tank} warm={warm}: {:?}", r.history);
+                let t0 = s.s.tk;
+                let n = 400;
+                let sum: f64 = (1..=n).map(|k| { s.run_until_tk(t0 + to_ticks(t) * k / n).unwrap(); probe(&s, "i(RL)") }).sum();
+                // 瞬态跑 50 ms 的平均值 7.687 A
+                assert!((sum / n as f64 - 7.687).abs() < 2e-3, "{}", sum / n as f64);
+            }
         }
     }
 
