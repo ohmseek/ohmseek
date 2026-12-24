@@ -489,7 +489,7 @@ function buildCircuit(d) {
   for (const p of d.parts) {
     const g0 = el("g", { class: "part" }, svg), rot = { v: 0, "-v": 180, h: -90, "-h": 90 }[p.o], flat = p.o.endsWith("h"), g1 = el("g", { transform: `translate(${p.x},${p.y}) rotate(${rot})` }, g0), P = { p, g0 };
     see(p.x - 2.5, p.y - 2); see(p.x + 5, p.y + 2);
-    let tx = 1.3, ty, val = p.v.replace(/u/g, "µ");
+    let tx = 1.3, ty, val = p.v.replace(/u/g, "µ").replace(/(\d)meg/gi, "$1M");
     if (p.k === "M") { // 沟道、体二极管分开着色
       P.ld = el("g", {}, g1); P.d = el("g", {}, g1); P.ch = el("g", {}, g1); tx = 2.1;
       el("path", { class: "s", d: "M0,-2V-1.2M0,1.2V2" }, P.ld);
@@ -505,10 +505,12 @@ function buildCircuit(d) {
       val = val.replace("~", "") + ({ R: "Ω", L: "H", C: "F" }[p.k] || "");
     }
     el("rect", { x: -1.7, y: -2, width: 3.4, height: 4, fill: "transparent" }, g1);
-    const lx = flat ? p.x : p.x + tx, ly = ty !== undefined ? p.y + ty : flat ? p.y - 2 : p.y - .4, a = flat ? "middle" : "start";
+    const fm = flat && p.k === "M"; // 横放的管子上下都比别的元件高（体二极管一侧、门极引线一侧），文字再让开一些
+    const lx = flat ? p.x : p.x + tx, ly = ty !== undefined ? p.y + ty : fm ? p.y - 2.9 : flat ? p.y - 2 : p.y - .4, a = flat ? "middle" : "start";
+    if (fm) { see(p.x, p.y - 3.4); see(p.x, p.y + 2.7); }
     el("text", { x: lx, y: ly, "text-anchor": a, class: "name" }, g0).textContent = p.n;
     if (val) el("text", { x: lx, y: ly + .9, class: "val", "text-anchor": a }, g0).textContent = val;
-    P.i = el("text", { x: lx, y: flat ? p.y + 1.7 : ly + 1.8, class: "cur", "text-anchor": a }, g0);
+    P.i = el("text", { x: lx, y: fm ? p.y + 2.6 : flat ? p.y + 1.7 : ly + 1.8, class: "cur", "text-anchor": a }, g0);
     P.sig = p.k === "M" ? `i(${p.n}.ch)` : `i(${p.n})`; pick(g0, P.sig); PARTS.push(P);
   }
   for (const [n, x, y, dx, dy] of d.labels) {
