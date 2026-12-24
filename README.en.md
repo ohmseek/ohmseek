@@ -1,8 +1,23 @@
-# Ohmseek: a fast, scriptable power electronics simulator
+# Ohmseek: a power electronics simulator your AI assistant can drive
 
 [中文](README.md)
 
+**Most simulators are made for a person clicking at a screen. Ohmseek is made for an AI assistant to operate, and the control code it runs is the same C that goes into your chip.**
+
 Write a text netlist, run one command, get waveforms. Written in Rust with no third-party dependencies.
+
+## Why another simulator
+
+Many simulators can run C code, but through an interface made for people: you paste code into dialogs, and every change takes several clicks. We have worked that way ourselves; it was awkward, and harder still to hand to an AI assistant.
+
+Ohmseek starts from a different place:
+
+- The circuit is a text file, the control algorithm is an ordinary `.c` file, running it is one command, and the results are a CSV and a web page. A person or an assistant can edit either file and run the same command again.
+- The control algorithm you simulate and the one you put on the DSP are the same file; there is no second version to build in the simulator. You still write the peripheral setup, and execution time has to be measured on the real chip.
+- One process per operating point and no license count, so you can run many at once.
+- The engine is open source. When an assistant says the numbers are done, you can check how they were computed and compute them again.
+
+## Features
 
 - **Fast**: line frequency and switching frequency in the same run stay cheap.
 - **Accurate**: the solution between two switching events is exact, so accuracy does not depend on a small time step. Diode commutation instants are solved on that exact solution.
