@@ -24,6 +24,7 @@ use ohmseek::{lang, tr, trace};
 use std::time::Instant;
 
 fn main() {
+    ohmseek::cores::allow_big_cores();
     if let Err(e) = lang::init(std::env::args().skip(1)).and_then(run) {
         eprintln!("{}", tr!("[ohmseek] 错误：{e}", "[ohmseek] error: {e}"));
         std::process::exit(2);

@@ -16,6 +16,7 @@ use std::path::Path;
 use std::time::Instant;
 
 fn main() {
+    ohmseek::cores::allow_big_cores();
     if let Err(e) = run() {
         eprintln!("{}", tr!("[ohmseek_ac] 错误：{e}", "[ohmseek_ac] error: {e}"));
         std::process::exit(2);

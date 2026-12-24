@@ -224,6 +224,7 @@ fn run() -> Result<(), String> {
 }
 
 fn main() {
+    ohmseek::cores::allow_big_cores();
     if let Err(e) = run() {
         eprintln!("{}", tr!("[totem_pfc] 错误：{e}", "[totem_pfc] error: {e}"));
         std::process::exit(2);

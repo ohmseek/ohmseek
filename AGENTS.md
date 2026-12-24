@@ -244,7 +244,7 @@ with ThreadPoolExecutor(8) as pool:
         print(r)
 ```
 
-Leave the processes at normal priority: on CPUs with performance and efficiency cores, Windows may keep low-priority background processes on the slow cores.
+Low-priority background processes are fine: on CPUs with performance and efficiency cores, the programs ask Windows not to keep them on the slow cores.
 
 ## Limits to tell the user about
 
