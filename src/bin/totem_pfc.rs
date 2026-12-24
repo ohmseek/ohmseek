@@ -5,7 +5,9 @@
 //!
 //!     totem_pfc [网表] [--ctl 控制.c] [--cc 编译器] [--tend 0.4] [--out pfc.csv] [--html pfc.html] [--trace t0 t1] [--lang zh|en]
 //!
-//! --ctl：用自己的 C 控制代码，不给就用自带的 `examples/totem_pfc.c`。每次运行都现编现载，改完 .c 重跑即生效，不用重编本程序。
+//! --ctl：用哪份 C 控制代码。每次运行都现编现载，改完 .c 重跑即生效，不用重编本程序。
+//! `--ctl builtin` 或不给：用编在程序里的那份（和发布时的 `examples/totem_pfc.c` 相同）。不给 --ctl、网表旁边又有一份
+//! 同名 .c 且内容和自带的不同时，报错停下，免得改了 .c 却没生效；也不自动编译它，网表可能是别人发来的。
 //! 只编译命令行上明确给出的文件，网表里不能指定。网页「控制算法」面板显示这次真正用的那份 .c。
 //! --cc：指定 C 编译器（否则依次找环境变量 OHMSEEK_CC、随包的 w64devkit、PATH 里的 gcc / cc）。
 //!
@@ -184,6 +186,21 @@ fn load_ctl(c: &Circuit, file: Option<&str>, cc: Option<&str>) -> Result<(CtlLib
     Ok((lib, name, String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+/// 没给 --ctl 时查一下网表旁边的同名 .c：和自带的不同（换行符不算）就报错，不悄悄用自带的
+fn check_ctl_beside(net: &str) -> Result<(), String> {
+    let f = std::path::Path::new(net).with_extension("c");
+    let Ok(b) = std::fs::read(&f) else { return Ok(()) };
+    let lf = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
+    if lf(&b) == lf(DEFAULT_C.as_bytes()) {
+        return Ok(());
+    }
+    let f = f.display();
+    Err(tr!(
+        "网表旁边的 {f} 和程序自带的控制代码不同，但没有用 --ctl 指定用哪一份。\n  用旁边这份：加 --ctl \"{f}\"\n  用自带的：加 --ctl builtin",
+        "{f}, next to the netlist, differs from the built-in control code, and --ctl does not say which one to use.\n  to use that file: add --ctl \"{f}\"\n  to use the built-in code: add --ctl builtin"
+    ))
+}
+
 fn run() -> Result<(), String> {
     let args = lang::init(std::env::args().skip(1))?;
     let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1).cloned());
@@ -211,7 +228,11 @@ fn run() -> Result<(), String> {
         }
     }
     let c = Circuit::parse(&net)?;
-    let (lib, ctl_name, ctl_text) = load_ctl(&c, arg("--ctl").as_deref(), arg("--cc").as_deref())?;
+    let ctl = arg("--ctl");
+    if let (None, Some(p)) = (&ctl, &path) {
+        check_ctl_beside(p)?;
+    }
+    let (lib, ctl_name, ctl_text) = load_ctl(&c, ctl.as_deref().filter(|f| *f != "builtin"), arg("--cc").as_deref())?;
     let (csv, wall, sim, rows) = simulate(&c, &lib, tend, win)?;
     std::fs::write(&out, &csv).map_err(|e| tr!("写 {out}：{e}", "cannot write {out}: {e}"))?;
     let traced = match &rows {

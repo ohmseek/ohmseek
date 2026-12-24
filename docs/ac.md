@@ -196,7 +196,7 @@ ohmseek_ac design <被控对象.csv> --col 列名 --type pi|t2|t3|pr --fc F --pm
 
 | 键 | 格式 | 说明 |
 |---|---|---|
-| `netlist` | 路径 | 必填，相对配置文件所在目录；网表格式见 `src/circuit.rs` 文件头 |
+| `netlist` | 路径 | 必填，相对配置文件所在目录；网表格式见 [AGENTS.md](../AGENTS.md) 的 Netlist syntax |
 | `period` | 秒 | 基本周期；缺省取网表 `.period`、再缺省取第一个周期门极 |
 | `pwm` | `主门极 [互补门极] d= dead= mode= dmin= dmax=` | 锯齿后沿 PWM 驱动 `GATE 名 ext` 门极。d 缺省 0.5，dead 缺省 0（秒），mode = `natural`（缺省）/ `regular`，dmin/dmax 缺省 0/1 |
 | `ctl` | `probe= ref= b=b0,b1,… a=1,a1,… delay=` | 数字控制器（§1.1），b、a 为 z⁻¹ 升幂（`design` 的 `ctl` 行可直接贴），delay 缺省 1。要配 `pwm` |

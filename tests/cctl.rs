@@ -61,6 +61,38 @@ fn edit_and_rerun_takes_effect() {
     assert_ne!(std::fs::read(&a).unwrap(), std::fs::read(&c).unwrap());
 }
 
+/// 改了网表旁边的同名 .c 却没写 --ctl：要停下说清楚，不能悄悄用自带的那份
+#[test]
+fn edited_file_beside_netlist_is_not_ignored() {
+    let d = dir("beside");
+    let (net, c) = (d.0.join("my.cir"), d.0.join("my.c"));
+    std::fs::write(&net, include_str!("../examples/totem_pfc.cir")).unwrap();
+    let go = |lang: &str, extra: &[&str]| {
+        let out = d.0.join("o.csv");
+        let _ = std::fs::remove_file(&out);
+        let o = Command::new(EXE).arg(&net).args(["--tend", "0.02", "--lang", lang, "--out"]).arg(&out).args(extra).output().unwrap();
+        (o, std::fs::read(&out).ok())
+    };
+    // 旁边没有 .c、或只是换行符不同：照常用自带的
+    let base = go("en", &[]).1.unwrap();
+    std::fs::write(&c, C.replace("\r\n", "\n").replace('\n', "\r\n")).unwrap();
+    assert_eq!(go("en", &[]).1.unwrap(), base);
+    // 改过：不给 --ctl 就停，两条出路都写出来，不留结果
+    let from = "#define FC_I   4000.0f";
+    assert_eq!(C.matches(from).count(), 1);
+    std::fs::write(&c, C.replacen(from, "#define FC_I   2000.0f", 1)).unwrap();
+    for (lang, want) in [("zh", "没有用 --ctl 指定"), ("en", "differs from the built-in control code")] {
+        let (o, csv) = go(lang, &[]);
+        let t = text(&o);
+        assert!(o.status.code() == Some(2) && csv.is_none(), "{t}");
+        assert!(t.contains(want) && t.contains("--ctl builtin") && t.contains(&c.display().to_string()), "{t}");
+        assert_eq!(cjk(&t), lang == "zh", "{t}");
+    }
+    assert_eq!(go("en", &["--ctl", "builtin"]).1.unwrap(), base);
+    let mine = go("en", &["--ctl", c.to_str().unwrap()]).1.unwrap();
+    assert_ne!(mine, base);
+}
+
 #[test]
 fn added_variable_becomes_last_column() {
     let d = dir("addvar");

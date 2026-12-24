@@ -6,7 +6,7 @@
 
 - **快**：开关频率和工频放在一起仿也不慢。自带的图腾柱 PFC 双闭环例子（65 kHz，仿真 0.4 s）用时见下文。
 - **准**：两次开关动作之间用精确解，不靠缩小步长换精度；二极管换流时刻在精确解上求根。
-- **好接入**：网表是纯文本，结果是 CSV 和一个双击就能看的网页（电路图 + 波形），脚本和 AI 都能直接驱动。
+- **AI 直接能用**：网表是纯文本，运行是一条命令，结果是 CSV 和一个双击就能看的网页（电路图 + 波形）。随包的 [AGENTS.md](AGENTS.md) 是写给 AI 的说明，对它说一句话就能跑仿真。
 - **能测环路**：自带小信号扫频、环路增益和补偿器设计（`ohmseek_ac`）。
 
 ## 三分钟上手
@@ -26,6 +26,17 @@ ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv --html buck.html
 - 「控制算法」显示这次仿真用的控制代码和网表，点波形上某一刻，代码行尾就显示各变量当时的值（会一起存进网页，发给别人前留意）；
 - 工具栏最右边的按钮切换中英文，默认跟浏览器走。
 
+### 让 AI 来跑
+
+用任何能读文件、能运行命令的 AI 助手打开解压后的目录，把下面这段话改成你的电路发给它：
+
+```
+先读这个目录里的 AGENTS.md，然后用 Ohmseek 仿真一个同步 Buck：24 V 转 5 V、3 A，开关频率 300 kHz。
+告诉我电感电流纹波和输出电压纹波，并给我波形网页的位置。我没说的参数你来选，选了什么要告诉我。
+```
+
+AI 写的网表和算出的数也要核对：网页里的电路图是按实际仿真的网表画的，先看图对不对。
+
 **自己编译**：装 [Rust](https://www.rust-lang.org/)（stable），然后
 
 ```
@@ -41,25 +52,26 @@ cargo test --release
 |---|---|---|
 | 同步 Buck | 12 V → 约 4.8 V，200 kHz，带死区 | `ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv --html buck.html` |
 | 半桥 LLC | 400 V → 12 V / 240 W，100 kHz，二极管整流 | `ohmseek examples/llc_400v12v.cir --pss --record 3 --out llc.csv --html llc.html` |
-| 图腾柱 PFC | 230 Vac → 400 V / 1 kW，数字双闭环 | `totem_pfc examples/totem_pfc.cir --tend 0.4 --out pfc.csv --html pfc.html` |
-| 图腾柱 PFC 的开关细节 | 同上，看峰值附近 100 µs 里每次开关动作 | `totem_pfc examples/totem_pfc.cir --tend 0.4 --trace 0.305 0.3051 --out pfc_sw.csv --html pfc_sw.html` |
+| 图腾柱 PFC | 230 Vac → 400 V / 1 kW，数字双闭环 | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html` |
+| 图腾柱 PFC 的开关细节 | 同上，看峰值附近 100 µs 里每次开关动作 | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --trace 0.305 0.3051 --out pfc_sw.csv --html pfc_sw.html` |
 | 环路扫频 | 同步 Buck 的开环传函和环路增益 | 见 [docs/ac.md](docs/ac.md) |
 
 ### 控制算法用 C 写
 
-PFC 例子的控制算法是 C 代码：`examples/totem_pfc.c`（加上头文件 `examples/ohmseek_ctl.h`）。每次运行 `totem_pfc` 时现编现载，改完 .c 直接重跑就生效，不用重新编译 Ohmseek：
+PFC 例子的控制算法是 C 代码：`examples/totem_pfc.c`（加上头文件 `examples/ohmseek_ctl.h`）。每次运行 `totem_pfc` 时现编现载，改完这个 .c，用同一条命令重跑就生效，不用重新编译 Ohmseek：
 
 ```
-totem_pfc examples/totem_pfc.cir --tend 0.4 --ctl 我的控制.c --out pfc.csv --html pfc.html
+totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html
 ```
 
-- 不给 `--ctl` 就用自带的 `examples/totem_pfc.c`。只编译命令行上明确给出的文件，网表里不能指定；
+- `--ctl` 指定用哪份控制代码。只编译命令行上明确给出的文件，网表里不能指定。写 `--ctl builtin` 或不写，用的是编在程序里的那份；不写 `--ctl` 而网表旁边的同名 .c 又被改过时，会停下来提示，不会悄悄忽略你的改动；
+- 这个接口现在驱动一个半桥：输入三个探针，输出一个占空比。单个半桥的 Buck、Boost 也能用（[AGENTS.md](AGENTS.md) 里有一个 Buck 例子）；移相、LLC 调频、多路占空比还不支持，这些电路目前只能用 `ohmseek` 开环仿真；
 - 同一份 C 控制代码，仿真和 DSP 共用：算法部分是 C99、只用 32 位 float，不用 malloc、stdio、全局时间和操作系统，状态都在一个结构体里，入口只有初始化和每个控制周期调一次的计算。外设配置（ADC 采样时刻、PWM、死区、中断）要自己写，执行时间要在真芯片上量；
 - 想在网页上看的变量，在文件末尾的登记表里加一行 `OHMSEEK_FLOAT(变量, "名字", "单位")`，就多一条可选波形和一列 CSV（排在原有列后面）。登记表只在仿真编译时生效（`#ifdef OHMSEEK_SIM`），DSP 上不占代码；
 - 网页「控制算法」面板显示这次真正用的那份 .c；点代码里带下划线的变量名，把它加进或去掉波形；点波形名字，跳到算出它的那一行。C 变量只在控制时刻更新，画成阶梯；
 - 编译不过时原样给出编译器的「文件:行号: 错误」，退出码非 0；警告照常显示，不拦。C 代码算出 NaN、无穷或越界的占空比会直接报错停下。
 
-**C 编译器**：完整版压缩包里带了 w64devkit（gcc），第一次运行时解压到 `%PUBLIC%\w64devkit-2.11`（约 750 MB，只解压一次；这个目录用纯英文路径，是因为编译器放在中文路径下链接会失败）。精简版不带，要自己装 gcc。查找顺序：`--cc 路径` → 环境变量 `OHMSEEK_CC` → 随包的 w64devkit → PATH 里的 `gcc` / `cc`。Linux、macOS 用系统的 `cc` 编成 .so（这条路径还没有实测）。
+**C 编译器**：完整版压缩包里带了 w64devkit（gcc），第一次运行时解压到 `%PUBLIC%\w64devkit-2.11`（约 750 MB，只解压一次；这个目录用纯英文路径，是因为编译器放在中文路径下链接会失败）。精简版不带，要自己装 gcc。查找顺序：`--cc 路径` → 环境变量 `OHMSEEK_CC` → 随包的 w64devkit → PATH 里的 `gcc` / `cc`。Linux、macOS 用系统的 `cc` 编成 .so（Linux 上每次更新都跑自动测试，macOS 还没有实测）。
 
 **速度**：图腾柱 PFC 例子仿真 0.4 s（20 个工频周期、26000 个开关周期），在 i7-12700H 笔记本上仿真用时约 1.0~1.7 s，单线程；每次运行另有约 0.5 s 用来编译 C 控制代码。
 
@@ -79,11 +91,11 @@ R  RL   vo 0   2.5
 .period 5u
 ```
 
-元件有 `V`（直流 / 交流源）、`R`、`C`、`L`、`D`（二极管）、`S`（开关）、`M`（MOSFET：沟道 + 体二极管 + Coss）、`K`（理想多绕组变压器）、`GATE`（周期门极，或 `ext` 由控制器驱动）。数值后缀 `f p n u m k meg g`。完整语法在 `src/circuit.rs` 文件头，写错会报行号和原因。
+元件有 `V`（直流 / 交流源）、`R`、`C`、`L`、`D`（二极管）、`S`（开关）、`M`（MOSFET：沟道 + 体二极管 + Coss）、`K`（理想多绕组变压器）、`GATE`（周期门极，或 `ext` 由控制器驱动）。数值后缀 `f p n u m k meg g`。完整语法见 [AGENTS.md](AGENTS.md)，写错会报行号和原因。
 
 ## 电路图从哪来
 
-图由 Ohmseek 解析后的网表生成，不是另画的一张图，所以看到的就是实际仿真的电路。元件摆在哪、线怎么走，写在网表旁边的同名 `.layout` 文件里（纯文本，格式见 `src/layout.rs`）。没有这个文件也能看，元件会自动排开，用节点名表示连接。布局和网表对不上时以网表为准：对不上的线不画，并在图上提示。
+图由 Ohmseek 解析后的网表生成，不是另画的一张图，所以看到的就是实际仿真的电路。元件摆在哪、线怎么走，写在网表旁边的同名 `.layout` 文件里（纯文本，格式见源码 `src/layout.rs`）。没有这个文件也能看，元件会自动排开，用节点名表示连接。布局和网表对不上时以网表为准：对不上的线不画，并在图上提示。
 
 ## 命令行
 
@@ -100,7 +112,7 @@ ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax 
 PFC 例子另有一个程序：
 
 ```
-totem_pfc <网表> [--tend T] [--trace T0 T1] [--ctl 控制.c] [--cc 编译器] [--out 文件.csv] [--html 文件.html]
+totem_pfc <网表> [--tend T] [--trace T0 T1] [--ctl 控制.c|builtin] [--cc 编译器] [--out 文件.csv] [--html 文件.html]
 ```
 
 - `--trace T0 T1`：另记一段时间里每次开关动作的高分辨率波形（门极、电感电流等），网页上 C 变量对齐到真实的采样时刻；
