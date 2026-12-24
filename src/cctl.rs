@@ -18,6 +18,8 @@ use std::process::Command;
 
 /// 第 2 版一次最多驱动多少个门极（和 ohmseek_ctl.h 的 OHMSEEK_MAX_GATES 一致）
 pub const MAX_GATES: usize = 16;
+/// 每个门极一个周期里除 gate[k] 外还能再加几个脉冲（OHMSEEK_MAX_EXTRA）
+pub const MAX_EXTRA: usize = 3;
 const MAX_INPUTS: usize = 64;
 
 /// 一个门极在一个 PWM 周期里的导通区间，按周期的比例（ohmseek_pulse）
@@ -35,6 +37,7 @@ pub struct Pwm {
     pub freq: f64,
     pub off: i32,
     pub gate: [Pulse; MAX_GATES],
+    pub extra: [[Pulse; MAX_EXTRA]; MAX_GATES],
 }
 
 /// CSV 里的数：float 变量按 f32 的最短写法，double 按 f64 的
@@ -435,7 +438,8 @@ impl CtlLib {
         let (bytes, shown, dir) = match file {
             Some(f) => {
                 let b = std::fs::read(f).map_err(|e| tr!("读 {f}：{e}", "cannot read {f}: {e}"))?;
-                let dir = Path::new(f).parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf());
+                // 编译在临时目录里进行，用户目录要给绝对路径（只写文件名时就是当前目录）
+                let dir = std::env::current_dir().ok().and_then(|d| Some(d.join(Path::new(f).parent()?)));
                 (b, f, dir)
             }
             None => (builtin.0.to_vec(), builtin.1, None),

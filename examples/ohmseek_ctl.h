@@ -71,6 +71,7 @@ OHMSEEK_EXPORT void ohmseek_ctl_init(void);
 OHMSEEK_EXPORT void ohmseek_ctl_step(const double *in, double *out);
 #else
 #define OHMSEEK_MAX_GATES 16
+#define OHMSEEK_MAX_EXTRA 3
 
 /* 一个门极在一个 PWM 周期里从 on 导通到 off，按周期的比例写，0 到 1；on > off 表示跨过周期边界；
  * on == off 一直关，on = 0、off = 1 一直开。
@@ -88,6 +89,12 @@ typedef struct {
     double freq;                            /* PWM 频率 Hz，所有门极共用 / PWM frequency in Hz, common to all gates */
     int off;                                /* 1 = 全部关断（封波）/ 1 = all gates off */
     ohmseek_pulse gate[OHMSEEK_MAX_GATES];
+    /* 一个周期里要开几次的门极（三电平移相、矩阵变换器），多出来的脉冲写在这里，写法同 gate[]；不用就别动，默认全 0 = 没有。
+     * 门极在 gate[k] 和 extra[k][] 任何一个区间里都导通，重叠或首尾相接的合成一个脉冲。
+     * More pulses per period for gate k (three-level phase shift, matrix converters), written like gate[]; leave them
+     * alone if not needed (all zero = none). The gate conducts during gate[k] and every extra[k][]; pulses that overlap
+     * or touch are joined. */
+    ohmseek_pulse extra[OHMSEEK_MAX_GATES][OHMSEEK_MAX_EXTRA];
 } ohmseek_pwm;
 
 OHMSEEK_EXPORT const char *ohmseek_ctl_inputs(void);

@@ -11,6 +11,7 @@
 //! --trace 另记这段时间里每次开关动作（`<out>.trace.csv`），网页改看这一段。只编译命令行上给出的文件，网表里不能指定。
 //! 收敛 = 相对残差 < --tol，或残差停滞在刻度量化 / 舍入的残差底（meta 里 floor_limited=true，见 Sim::pss_with）。
 //! 不带 --pss：从 0 瞬态跑到 --tend，只记录 t ≥ --from 的部分。
+//! --keep "名字 名字"：逐事件的波形只记这些列（写法同 CSV 表头），别的不算也不存；不影响仿真结果。
 //! --html：另存一个单文件网页（电路图 + 波形），双击就能看；电路图布局取网表旁边的同名 .layout，没有就自动排。
 //! 退出码：0 正常；2 出错（含状态发散到 NaN / Inf、稳态打靶没收敛——后者 CSV / meta 照写，meta 里 converged=false）。
 //! 电感电流因无续流通路被强制清零时，结束时在 stderr 汇总警告（次数、丢弃储能），meta 的 stats 里也有。
@@ -49,10 +50,15 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> R
     }
     let tend = arg(args, "--tend").ok_or_else(|| tr!("--ctl 要用 --tend 给出仿真时长，例如 --tend 20m", "--ctl needs --tend, the length of the simulation, for example --tend 20m")).and_then(|s| parse_num(&s))?;
     let win = trace::window_arg(args, tend)?;
+    let keep = trace::Keep::from_args(args, c)?;
+    if keep.is_some() && win.is_none() {
+        return Err(tr!("--ctl 时 --keep 只管 --trace 记的波形，要和 --trace t0 t1 一起用；每次控制计算一行的 CSV 有哪些列由 C 代码决定", "with --ctl, --keep selects the columns of --trace, so give --trace t0 t1 too; the columns of the per-step CSV are set by the C code"));
+    }
     let hmax = arg(args, "--hmax").map(|s| parse_num(&s)).transpose()?.unwrap_or_else(|| c.period.map_or(1e-7, |p| p / 400.0));
     let out = arg(args, "--out").unwrap_or_else(|| "ohmseek_out.csv".into());
     let (lib, ctl_name, ctl_text) = CtlLib::load(c, Some(file), (b"", ""), arg(args, "--cc").as_deref(), 2)?;
     let mut sim = Sim::new(c, hmax)?;
+    sim.keep = keep;
     let mut ctl = PwmCtl::new(&lib, c)?;
     let t0 = Instant::now();
     let rows = ohmseek::ctl::run_traced(&mut sim, &mut ctl, tend, win)?;
@@ -79,7 +85,7 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> R
 
 /// 命令行主体（args 不含程序名）；Err = 退出码 2
 fn run(args: Vec<String>) -> Result<(), String> {
-    let path = args.first().ok_or_else(|| tr!("用法：ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]\n      ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1] [--cc 编译器] [--out x.csv] [--html x.html]\nOhmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布", "usage: ohmseek <netlist> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang en|zh]\n       ohmseek <netlist> --ctl control.c --tend T [--trace T0 T1] [--cc compiler] [--out x.csv] [--html x.html]\nOhmseek is free software under AGPL-3.0-only; copyright holder: see README"))?;
+    let path = args.first().ok_or_else(|| tr!("用法：ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"信号 信号\"] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]\n      ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1 [--keep \"信号 信号\"]] [--cc 编译器] [--out x.csv] [--html x.html]\nOhmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布", "usage: ohmseek <netlist> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"signal signal\"] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang en|zh]\n       ohmseek <netlist> --ctl control.c --tend T [--trace T0 T1 [--keep \"signal signal\"]] [--cc compiler] [--out x.csv] [--html x.html]\nOhmseek is free software under AGPL-3.0-only; copyright holder: see README"))?;
     let text = std::fs::read_to_string(path).map_err(|e| tr!("读 {path}：{e}", "cannot read {path}: {e}"))?;
     let num = |k: &str, d: f64| -> Result<f64, String> { arg(&args, k).map(|s| parse_num(&s)).transpose().map(|v| v.unwrap_or(d)) };
     let t_build = Instant::now();
@@ -96,6 +102,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let hmax = num("--hmax", period.map_or(1e-6, |p| p / 400.0))?;
     let out = arg(&args, "--out").unwrap_or_else(|| "ohmseek_out.csv".into());
     let mut sim = Sim::new(&c, hmax)?;
+    sim.keep = trace::Keep::from_args(&args, &c)?;
     let t0 = Instant::now();
     let mut pss_info = String::from("null");
     let mut pss_fail = None;
@@ -141,7 +148,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
     let wall = t0.elapsed().as_secs_f64();
     let rows = sim.rec.take().unwrap();
-    trace::write_csv(&c, &rows, &out)?;
+    trace::write_csv(&c, &rows, sim.keep.as_ref(), &out)?;
     if let Some(h) = arg(&args, "--html") {
         let csv = std::fs::read_to_string(&out).map_err(|e| tr!("读 {out}：{e}", "cannot read {out}: {e}"))?;
         page(&h, &c, path, &text, &csv, None)?;

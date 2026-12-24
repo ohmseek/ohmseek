@@ -145,6 +145,78 @@ fn frequency_phase_and_shutdown_edges() {
     }
 }
 
+/// --keep 只少写列，不改结果：留下的列和全记时逐字节一致
+#[test]
+fn keep_selects_columns_only() {
+    let d = dir("keep");
+    std::fs::write(d.0.join("p.cir"), format!("{LEG}GATE HS period=5u on=0.1u off=2u\nGATE LS period=5u on=2.1u off=5u\n")).unwrap();
+    std::fs::write(d.0.join("c.cir"), format!("{LEG}GATE HS ext\nGATE LS ext\n")).unwrap();
+    std::fs::write(d.0.join("c.c"), ctl("0", "Vo iL", "HS LS", "last = pwm->freq = 200e3; ohmseek_leg(pwm, 0, 1, 0.4, 0.0, 100e-9);")).unwrap();
+    let pick = |p: &str, names: &[&str]| -> String {
+        let s = std::fs::read_to_string(d.0.join(p)).unwrap();
+        let h: Vec<&str> = s.lines().next().unwrap().split(',').collect();
+        let k: Vec<usize> = names.iter().map(|n| h.iter().position(|x| x == n).unwrap()).collect();
+        s.lines().map(|l| { let f: Vec<&str> = l.split(',').collect(); k.iter().map(|&i| f[i]).collect::<Vec<_>>().join(",") + "\n" }).collect()
+    };
+    let cols = ["t_s", "kind", "ev", "g(LS)", "s(Q1.d)", "iL", "v(sw)"];
+    let sel = ["--keep", "iL g(LS) v(sw) s(Q1.d) iL"];
+    for (base, out) in [(&["p.cir", "--tend", "50u"][..], "csv"), (&["p.cir", "--pss"], "csv"), (&["c.cir", "--ctl", "c.c", "--tend", "50u", "--trace", "10u", "40u"], "trace.csv")] {
+        let o = go(&d.0, &[base, &["--out", "a.csv"]].concat());
+        assert!(o.status.success(), "{}", text(&o));
+        let o = go(&d.0, &[base, &["--out", "b.csv", "--html", "b.html"], &sel].concat());
+        assert!(o.status.success(), "{}", text(&o));
+        assert_eq!(pick(&format!("a.{out}"), &cols), std::fs::read_to_string(d.0.join(format!("b.{out}"))).unwrap(), "{base:?}");
+    }
+    for (args, zh, en) in [
+        (&["p.cir", "--keep", "iL nope"][..], "nope 不是", "nope is not a signal"),
+        (&["p.cir", "--keep", "--pss"], "要写信号名", "needs signal names"),
+        (&["c.cir", "--ctl", "c.c", "--tend", "50u", "--keep", "iL"], "要和 --trace", "give --trace"),
+    ] {
+        for (lang, want) in [("zh", zh), ("en", en)] {
+            let o = go(&d.0, &[args, &["--lang", lang]].concat());
+            assert!(o.status.code() == Some(2) && text(&o).contains(want), "{args:?}: {}", text(&o));
+        }
+    }
+}
+
+/// 控制文件用相对路径给出时，它旁边的头文件也找得到
+#[test]
+fn own_header_found_with_relative_path() {
+    let d = dir("inc");
+    std::fs::create_dir_all(d.0.join("sub")).unwrap();
+    std::fs::write(d.0.join("a.cir"), format!("{LEG}GATE HS ext\nGATE LS ext\n")).unwrap();
+    let src = format!("#include \"mine.h\"\n{}", ctl("0", "Vo", "HS LS", "last = pwm->freq = MY_F; ohmseek_leg(pwm, 0, 1, 0.4, 0.0, 100e-9);"));
+    for p in ["", "sub/"] {
+        std::fs::write(d.0.join(format!("{p}mine.h")), "#define MY_F 200e3\n").unwrap();
+        std::fs::write(d.0.join(format!("{p}x.c")), &src).unwrap();
+        let o = go(&d.0, &["a.cir", "--ctl", &format!("{p}x.c"), "--tend", "50u", "--out", "x.csv"]);
+        assert!(o.status.success(), "{p}: {}", text(&o));
+        std::fs::remove_file(d.0.join(format!("{p}mine.h"))).unwrap();
+    }
+}
+
+/// 一个周期几个脉冲：不相连的各发各的，重叠 / 相接的合并，跨周期边界的拆开；越界要报出来
+#[test]
+fn several_pulses_per_period() {
+    let d = dir("multi");
+    std::fs::write(d.0.join("m.cir"), "V V1 a 0 10\nS A a m gate=G ron=1\nS B a k gate=H ron=1\nR R1 m 0 10\nR R2 k 0 10\nGATE G ext\nGATE H ext\n.probe Vm = v(m)\n").unwrap();
+    let body = |x: &str| {
+        format!(
+            "ohmseek_pulse a = {{0.9, 0.1}}, b = {{0.3, 0.4}}, c = {{0.6, {x}}}, e = {{0.2, 0.5}}, f = {{0.5, 0.7}}, h = {{0.4, 0.6}}; last = 0; \
+             pwm->freq = 100e3; pwm->gate[0] = b; pwm->extra[0][0] = a; pwm->extra[0][2] = c; pwm->gate[1] = e; pwm->extra[1][0] = f; pwm->extra[1][1] = h;"
+        )
+    };
+    std::fs::write(d.0.join("m.c"), ctl("0", "Vm", "G H", &body("0.7"))).unwrap();
+    let o = go(&d.0, &["m.cir", "--ctl", "m.c", "--tend", "35u", "--trace", "0", "35u", "--out", "m.csv"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let us = |g: &str| edges(&d.0.join("m.trace.csv"), g).iter().map(|e| ((e.0 * 1e9).round() / 1e3, e.1)).collect::<Vec<_>>();
+    assert_eq!(us("g(G)")[..8], [(10.0, true), (11.0, false), (13.0, true), (14.0, false), (16.0, true), (17.0, false), (19.0, true), (21.0, false)]);
+    assert_eq!(us("g(H)")[..4], [(12.0, true), (17.0, false), (22.0, true), (27.0, false)]);
+    std::fs::write(d.0.join("m.c"), ctl("0", "Vm", "G H", &body("1.7"))).unwrap();
+    let o = go(&d.0, &["m.cir", "--ctl", "m.c", "--tend", "35u", "--out", "m.csv", "--lang", "en"]);
+    assert!(o.status.code() == Some(2) && text(&o).contains("off = 1.7 for gate G"), "{}", text(&o));
+}
+
 #[test]
 fn mistakes_are_reported() {
     let d = dir("bad");
