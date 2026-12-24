@@ -7,11 +7,12 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # 测试要编 C 控制代码：两个镜像都自带 C 编译器（Windows 上是 PATH 里的 MinGW gcc，Ubuntu 上是 cc）
       - run: cargo test --release
       - run: cargo run --release --bin totem_pfc -- examples/totem_pfc.cir --tend 0.05 --out pfc.csv --html pfc.html

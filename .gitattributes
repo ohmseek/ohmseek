@@ -1,0 +1,2 @@
+# 检出一律用 LF：测试会按行改 C 源码再编译，Windows 上自动换成 CRLF 就对不上了
+* text=auto eol=lf
