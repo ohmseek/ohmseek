@@ -65,6 +65,8 @@ To build from source, install stable [Rust](https://www.rust-lang.org/) and run 
 | Totem-pole PFC, switching detail | Every switching event in a 100 µs window near the peak | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --trace 0.305 0.3051 --out pfc_sw.csv --html pfc_sw.html` |
 | Loop analysis | Buck plant and loop gain | see [docs/ac.md](docs/ac.md) |
 
+Another 40 common circuits cover dc-dc converters, PFC, rectifiers and inverters. About half are closed-loop with C control code, and all are checked against hand formulas: see [examples/README.md](examples/README.md).
+
 ### Control code in C
 
 Declare a gate as `GATE name ext` in the netlist, give a C file with `--ctl`, and that code drives the gate. It is compiled and loaded on every run, so after editing the .c file you run the same command again; Ohmseek itself does not need rebuilding:
