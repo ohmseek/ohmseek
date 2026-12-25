@@ -57,6 +57,56 @@
 use crate::dmat::{left_null, solve, sym_eig, DMat, NOISE};
 use std::collections::HashMap;
 
+fn add_all(a: &mut DMat, b: &DMat) {
+    a.a.iter_mut().zip(&b.a).for_each(|(x, y)| *x += y);
+}
+
+/// s·w = 0 的一组稀疏基（全主元 Gauss-Jordan 消去）：每列有一个系数是 1，别的由 s 的比例推出来
+fn sparse_null(mut s: DMat) -> DMat {
+    let (m, n) = (s.r, s.c);
+    let scale = s.a.iter().fold(0.0f64, |x, v| x.max(v.abs()));
+    let mut lead: Vec<(usize, usize)> = vec![]; // (行, 列)
+    let mut used = vec![false; m];
+    loop {
+        let mut best = (0, 0, 1e-10 * scale);
+        for i in (0..m).filter(|&i| !used[i]) {
+            for j in 0..n {
+                if s.at(i, j).abs() > best.2 {
+                    best = (i, j, s.at(i, j).abs());
+                }
+            }
+        }
+        let (pi, pj, v) = best;
+        if v <= 1e-10 * scale {
+            break;
+        }
+        used[pi] = true;
+        lead.push((pi, pj));
+        let piv = s.at(pi, pj);
+        for j in 0..n {
+            s.set(pi, j, s.at(pi, j) / piv);
+        }
+        for i in (0..m).filter(|&i| i != pi) {
+            let f = s.at(i, pj);
+            if f != 0.0 {
+                for j in 0..n {
+                    let v = s.at(i, j) - f * s.at(pi, j);
+                    s.set(i, j, if v.abs() <= 1e-14 * scale { 0.0 } else { v });
+                }
+            }
+        }
+    }
+    let free: Vec<usize> = (0..n).filter(|j| lead.iter().all(|l| l.1 != *j)).collect();
+    let mut w = DMat::zeros(n, free.len());
+    for (k, &j) in free.iter().enumerate() {
+        w.set(j, k, 1.0);
+        for &(pi, pj) in &lead {
+            w.set(pj, k, -s.at(pi, j));
+        }
+    }
+    w
+}
+
 /// 按列做修正 Gram–Schmidt 正交归一（列数很少）
 fn orthonormalize_cols(w: &mut DMat) {
     let (r, c) = (w.r, w.c);
@@ -343,7 +393,8 @@ pub struct Circuit {
     /// 初值没写全、但不算错的地方（从初值跑瞬态时提示；求稳态时初值不影响结果，不用提）
     pub notes: Vec<String>,
     e: DMat,
-    m0: DMat,
+    m0: DMat,         // 不含电阻
+    gt: DMat,         // 电阻的电导，已在变换后的坐标里
     b0: DMat, // n×nu
     t: DMat,          // 坐标变换（节点块 = 特征向量，其余单位阵）
     d_idx: Vec<usize>,  // 状态（列 = 行）
@@ -813,12 +864,7 @@ impl Circuit {
             match b.kind {
                 'R' => {
                     let g = 1.0 / b.v;
-                    for (p, q, s) in [(a, a, 1.0), (a, bb, -1.0), (bb, a, -1.0), (bb, bb, 1.0)] {
-                        if let (Some(r), Some(c)) = (vi(p), vi(q)) {
-                            m.add(r, c, -g * s);
-                        }
-                    }
-                    let mut z = vec![];
+                    let mut z = vec![]; // 电导不进 m：在变换后的坐标里逐只叠加（见 gt）
                     if let Some(c) = vi(a) { z.push((c, g)); }
                     if let Some(c) = vi(bb) { z.push((c, -g)); }
                     probes.push(pz(format!("i({})", b.name), z));
@@ -1039,6 +1085,28 @@ impl Circuit {
                 nbc.set(i, j, nbc.at(i, j) / len);
             }
         }
+        // 没有电容的方向改用稀疏的基：只靠电容连着的一块节点整体浮动时，块里各节点的系数正好都是 1，块内电阻的电导
+        // 在这个方向上精确相消。特征向量把几个这样的方向混在一起，100 S 和 5 µS 的电导都在块里时舍入剩下 1e-14 S，
+        // 会被 mode() 的判秩当成真的电导，「流出这一块的电感电流之和为 0」就认不出来（EMI 滤波接整流桥，电网侧悬空）。
+        // 张成的空间不变；初值投影只用有电容的方向，不要求这里正交。
+        let nbs = {
+            let caps: Vec<_> = bs.iter().filter(|b| b.kind == 'C' && b.v != 0.0).collect();
+            let mut s = DMat::zeros(g.r + caps.len(), nn);
+            for i in 0..g.r {
+                for j in 0..nn {
+                    s.set(i, j, g.at(i, j));
+                }
+            }
+            for (k, b) in caps.iter().enumerate() {
+                for (p, v) in [(b.a, 1.0), (b.b, -1.0)] {
+                    if let Some(j) = vi(p) {
+                        s.add(g.r + k, j, v);
+                    }
+                }
+            }
+            let w = sparse_null(s);
+            if w.c == free.len() { w } else { nbf.clone() }
+        };
         let r = rcols.len();
         let nr0 = r;
         let mut q = DMat::zeros(nn, nn);
@@ -1050,7 +1118,7 @@ impl Circuit {
                 q.set(i, r + j, nbc.at(i, j));
             }
             for j in 0..free.len() {
-                q.set(i, r + capd.len() + j, nbf.at(i, j));
+                q.set(i, r + capd.len() + j, nbs.at(i, j));
             }
         }
         let mut t = DMat::eye(n);
@@ -1253,9 +1321,26 @@ impl Circuit {
                 x0[kk] = (0..nn).map(|i| q.at(i, d) * vnode[i]).sum();
             }
         }
+        // 逐只电阻算 g·d·dᵀ（d = 它两端在各坐标方向上的差）。先装配成节点电导矩阵再变换的话，100 S 和 5 µS 加在同一格里
+        // 就丢掉低位，整块浮动的方向上剩下 1e-14 S 的假电导，判秩把它当真。两端系数相等时 d 恒为 0，不留舍入。
+        let mut gt = DMat::zeros(n, n);
+        for b in bs.iter().filter(|b| b.kind == 'R') {
+            let d: Vec<(usize, f64)> = (0..nn)
+                .filter_map(|j| {
+                    let (x, y) = (vi(b.a).map_or(0.0, |i| q.at(i, j)), vi(b.b).map_or(0.0, |i| q.at(i, j)));
+                    let v = x - y;
+                    (v.abs() > NOISE * (x.abs() + y.abs())).then_some((j, v))
+                })
+                .collect();
+            for &(i, x) in &d {
+                for &(j, y) in &d {
+                    gt.add(i, j, -(x * y) / b.v);
+                }
+            }
+        }
         Ok(Circuit {
             title, nodes, n, nd, nu, omega, switches, gates, mosfets, probes, elems, sats, knees, deps, limits, parts: vec![], watch, period, x0, notes,
-            e: t.transpose().matmul(&e).matmul(&t), m0: m, b0: bv, t, d_idx, a_idx, a_rows, rows2, c_idx: cons_cols, nr: r, crows: cons_rows,
+            e: t.transpose().matmul(&e).matmul(&t), m0: m, gt, b0: bv, t, d_idx, a_idx, a_rows, rows2, c_idx: cons_cols, nr: r, crows: cons_rows,
         })
     }
 
@@ -1315,7 +1400,8 @@ impl Circuit {
             }
         }
         let tt = self.t.transpose();
-        let mt = tt.matmul(&m).matmul(&self.t);
+        let mut mt = tt.matmul(&m).matmul(&self.t);
+        add_all(&mut mt, &self.gt);
         let bt = tt.matmul(&b);
         let (d, a, ar) = (&self.d_idx, &self.a_idx, &self.a_rows);
         let nd = d.len();
@@ -1375,7 +1461,8 @@ impl Circuit {
         // 非奇异时仍用没清过的矩阵求解。
         let tc = DMat { r: self.t.r, c: self.t.c, a: self.t.a.iter().map(|&v| if v.abs() <= NOISE { 0.0 } else { v }).collect() };
         let ttc = tc.transpose();
-        let mc = ttc.matmul_clean(&m).matmul_clean(&tc);
+        let mut mc = ttc.matmul_clean(&m).matmul_clean(&tc);
+        add_all(&mut mc, &self.gt);
         let maa_c = mc.sub(ar, a);
         let (piv_rows, nul) = left_null(&maa_c);
         let k = if na == 0 {

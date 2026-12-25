@@ -883,6 +883,7 @@ impl<'c> Sim<'c> {
         self.check_finite()?;
         let c = self.c;
         let nsw = c.switches.len();
+        let mut yielded: Vec<Bits> = vec![]; // 已经让过路的开关组合
         for _ in 0..(4 * (nsw + c.knees.len() + c.limits.len()) + 8) {
             self.s.bits = self.knee_bits(self.s.bits, &self.s.x);
             let bits = self.s.bits;
@@ -895,7 +896,10 @@ impl<'c> Sim<'c> {
                 // 每条约束按自己的量级取门槛：漂移和电流 / 电压量级成正比
                 let over = cxv.iter().enumerate()
                     .any(|(r, v)| v.abs() > self.yield_resid.max(self.yield_rel * cm.row_abs_dot(r, &self.s.x)));
-                if over {
+                // 让过路又回到同一组合：让路解决不了，直接投影。比如整流桥全关悬空时电感里留着反向漏电流，
+                // Boost 管开通后桥臂二极管一导通就没有漏电通路了，为这点电流让路又会把它关掉，来回翻转。
+                if over && !yielded.contains(&bits) {
+                    yielded.push(bits);
                     let x = self.s.x.clone();
                     // 让路后的约束残差只要求比原来小几个量级：别处（比如刚插值关断的整流管）留下的
                     // ~1e-8 舍入残差会在下一轮投影掉，不能因此否掉正确的让路（PFC+LLC 级联：
@@ -1547,6 +1551,33 @@ mod tests {
         assert_eq!(s.stats.inductor_cuts, 1, "{:?}", s.stats);
         let e = 0.5 * 200e-6 * 3.0f64.powi(2);
         assert!((s.stats.inductor_cut_j / e - 1.0).abs() < 2e-3, "{} {e}", s.stats.inductor_cut_j);
+    }
+
+    /// 整流桥全关悬空时电感里只剩反向漏电流，这时 Boost 管开通：桥臂二极管一导通就没有漏电通路了，
+    /// 为这点电流让路又会把它关掉，来回翻转（以前报「找不到自洽的开关组合」）
+    #[test]
+    fn leakage_current_when_bridge_turns_on() {
+        let c = Circuit::parse("V V1 l n 19.6
+D D1 l r vf=0 ron=1u
+D D2 0 l vf=0 ron=1u
+D D3 n r vf=0 ron=1u
+D D4 0 n vf=0 ron=1u
+            L L1 r x 13.1m
+S Q1 x 0 gate=G ron=1u
+D D5 x o vf=0 ron=1u
+C C1 o 0 100u ic=200
+R R1 o 0 3400
+GATE G ext
+").unwrap();
+        let bit = |n: &str| 1 << c.switches.iter().position(|w| w.name == n).unwrap();
+        let mut s = Sim::new(&c, 1e-6).unwrap();
+        s.s.gate_on[0] = true;
+        s.s.bits = bit("Q1");
+        let l = c.inductor_states().next().unwrap();
+        s.s.x[l] = -19.6e-6 + 1e-12;
+        s.settle().unwrap();
+        assert_eq!(s.s.bits, bit("Q1") | bit("D1") | bit("D4"), "{}", c.describe_bits(s.s.bits));
+        assert!(s.s.x[l].abs() < 1e-12 && s.stats.inductor_cuts == 0, "{} {:?}", s.s.x[l], s.stats);
     }
 
     /// 比较器：LC 振荡只在峰顶附近几个毫弧度越过门槛，子步有 1 rad 也不能漏，时刻和解析解一致；
