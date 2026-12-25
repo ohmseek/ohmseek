@@ -64,6 +64,7 @@ One element per line. The first word is the type and the second is the name, so 
 | `C name a b value ic=0` | Capacitor; `ic` optional and only allowed when one end is grounded |
 | `D name anode cathode vf=0.7 ron=10m` | Diode: `vf` in series with `ron` when on, open when off |
 | `S name a b gate=G ron=1m vf=0` | Bidirectional switch |
+| `T name anode cathode gate=G vf=1.2 ron=5m` | Thyristor: turns on when its gate is on and it is forward biased, then ignores the gate and turns off when its current reaches zero |
 | `M name drain source gate=G ron=10m vf=0.7 rd=5m coss=200p single=0` | MOSFET: channel, body diode (`vf`, `rd`) and fixed `coss`. `single=1` turns the body diode off while the gate is on |
 | `K name n1:n2:n3 a1 b1 a2 b2 a3 b3` | Ideal transformer, two nodes per winding, dotted end first. Magnetizing inductance is infinite: add an `L` across a winding, and another in series for leakage |
 | `GATE name period=5u on=0 off=2u` | Periodic gate, conducting from `on` to `off`; both within 0 and `period`; `on` > `off` wraps around |
@@ -78,6 +79,7 @@ One element per line. The first word is the type and the second is the name, so 
 - Comments start with `*` or `#`, or follow `;` on a line.
 - There is no `.subckt`, `.model`, `.param`, `.tran`, or coupled-inductor statement. Work out expressions yourself and write numbers.
 - Give both switches of a half bridge a dead time, and give each a body diode (`M`) so the inductor current always has a path. Do not put voltage sources in parallel.
+- Thyristor bridges: in a six-pulse bridge the upper and the lower thyristor of a pair must be gated together, so use pulses wider than 60 degrees or double pulses; with single narrow pulses the current never starts. Put the line inductance in series with the source to get commutation overlap.
 
 ### Reading the results
 
@@ -290,7 +292,7 @@ Low-priority background processes are fine: on CPUs with performance and efficie
 ## Limits to tell the user about
 
 - Switches are ideal apart from resistance, forward voltage and a fixed Coss. There is no nonlinear Coss, reverse recovery or core saturation, and switching loss is not calculated. Conduction loss can be computed from the waveforms; do not present it as total efficiency.
-- At most 128 switches in one netlist: an `M` counts as two (channel and body diode), a `D` or an `S` as one. Large multilevel converters run slowly, because every new combination of switch states needs its own matrices; use fewer cells per arm if possible.
+- At most 128 switches in one netlist: an `M` counts as two (channel and body diode), a `D`, an `S` or a `T` as one. Large multilevel converters run slowly, because every new combination of switch states needs its own matrices; use fewer cells per arm if possible.
 - An open switch is a perfect open circuit. The one exception: when a switch state leaves part of the circuit connected to nothing, for example all four switches of a four-switch buck-boost off at zero current, every open switch gets 1 megohm in that state so the floating voltages are defined.
 - C code runs at its sampling instants with no execution time, interrupts or ADC quantization unless the code models them.
 - Simulation does not replace measurement, least of all for safety-critical or high-voltage hardware.

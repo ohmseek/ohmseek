@@ -14,6 +14,7 @@
 //! L  LR  sw a 60u [ic=0]
 //! D  D1  s1 vo [vf=0.7] [ron=0]          理想二极管：导通 = Vf 串 Ron，关断 = 开路
 //! S  S1  a b gate=HS1 [ron=0]            双向开关（门极控制）
+//! T  T1  a k gate=G1 [vf=1.2] [ron=0]    晶闸管：门极开着又正偏才开通；开通后不看门极，电流过零才关断
 //! M  Q1  vin sw gate=HS1 ron=0.16 vf=0.7 rd=1m coss=200p
 //!                                        MOSFET = 沟道 Q1.ch（d→s）+ 体二极管 Q1.d（s→d）+ Q1.coss（d→s）
 //!                                        single=1：门极开时体二极管强制关断（整只管子当成一个开关，
@@ -32,7 +33,7 @@
 //!
 //! 解析规则（写错就报错，报行号和元件名，不静默忽略）：
 //! - 地：`0` 和 `gnd`（不分大小写：GND、Gnd 都是地）。
-//! - 每种元件只认上面列出的键（R、K 没有键；C、L 只有 ic；V 只有 amp f ph；D 有 vf ron；S 有 gate ron vf；
+//! - 每种元件只认上面列出的键（R、K 没有键；C、L 只有 ic；V 只有 amp f ph；D 有 vf ron；S、T 有 gate ron vf；
 //!   M 有 gate ron vf rd coss single；GATE 有 period on off），不认识的键、重复的键、多余的不带 = 的 token 都报错
 //!   （`ron = 0.16` 等号两边不能有空格）。
 //! - 元件名（含 M 拆出的 `名字.ch` / `名字.d` / `名字.coss`）、门极名、`.probe` 名各自不能重名；
@@ -89,6 +90,8 @@ pub struct Switch {
     pub ctl: Ctl,
     /// 二极管：这个门极开着时强制关断（MOSFET single=1，体二极管和沟道算同一个开关）
     pub inhibit: Option<usize>,
+    /// 晶闸管（ctl 是 Diode）：这个门极开着才能开通；关断和二极管一样
+    pub fire: Option<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -163,7 +166,7 @@ pub struct Elem {
 /// 网表里的一个元件原样（MOSFET 不拆），画电路图用
 #[derive(Clone, Debug)]
 pub struct Part {
-    pub kind: char,         // R L C V D S M K
+    pub kind: char,         // R L C V D S T M K
     pub name: String,
     pub nodes: Vec<String>, // 按网表顺序；地统一写成 0
     pub text: String,       // 图上的参数标注：数值 / 门极名 / 匝比
@@ -271,7 +274,7 @@ fn allowed_keys(kw: &str) -> &'static [&'static str] {
         "C" | "L" => &["ic"],
         "V" => &["amp", "f", "ph"],
         "D" => &["vf", "ron"],
-        "S" => &["gate", "ron", "vf"],
+        "S" | "T" => &["gate", "ron", "vf"],
         "M" => &["gate", "ron", "vf", "rd", "coss", "single"],
         "GATE" => &["period", "on", "off"],
         _ => &[],
@@ -313,6 +316,7 @@ enum Raw {
     L(String, String, String, f64, f64),
     V(String, String, String, f64, Option<(f64, f64, f64)>), // 交流：(amp, f, ph 弧度)
     Sw(String, String, String, f64, f64, Option<String>), // name a b ron vf gate(None=二极管)
+    T(String, String, String, f64, f64, String), // 晶闸管：name a k ron vf gate
     K(String, Vec<f64>, Vec<(String, String)>),
 }
 
@@ -360,7 +364,7 @@ impl Circuit {
             let opts = |from: usize| kv(tok.get(from..).unwrap_or(&[]), allowed_keys(&kw)).map_err(|e| errn(&e));
             let lno = ln + 1;
             match kw.as_str() {
-                "R" | "C" | "L" | "V" | "D" | "S" | "M" | "K" if tok.len() >= 2 => {
+                "R" | "C" | "L" | "V" | "D" | "S" | "T" | "M" | "K" if tok.len() >= 2 => {
                     claim(&mut elem_ln, crate::lang::pick("元件", "element"), tok[1], lno).map_err(|e| err(&e))?;
                     if kw == "M" {
                         for suf in ["ch", "d", "coss"] {
@@ -407,6 +411,15 @@ impl Circuit {
                     let vf = g("vf", 0.0).map_err(|e| err(&e))?;
                     let gate = if kw == "S" { Some(o.get("gate").ok_or_else(|| err(&tr!("开关要 gate=", "a switch needs gate=")))?.clone()) } else { None };
                     raws.push(Raw::Sw(tok[1].into(), tok[2].into(), tok[3].into(), ron, vf, gate));
+                }
+                "T" => {
+                    if tok.len() < 4 {
+                        return Err(err(&tr!("格式：T 名字 阳极 阴极 gate= [vf=] [ron=]", "format: T NAME ANODE CATHODE gate= [vf=] [ron=]")));
+                    }
+                    let o = opts(4)?;
+                    let g = |k: &str| o.get(k).map_or(Ok(0.0), |s| parse_num(s)).map_err(|e| err(&e));
+                    let gate = o.get("gate").ok_or_else(|| err(&tr!("晶闸管要 gate=", "a thyristor needs gate=")))?.clone();
+                    raws.push(Raw::T(tok[1].into(), tok[2].into(), tok[3].into(), g("ron")?, g("vf")?, gate));
                 }
                 "M" => {
                     if tok.len() < 4 {
@@ -494,7 +507,7 @@ impl Circuit {
                 _ => return Err(err(&tr!("不认识的元件类型", "unknown element type"))),
             }
             // 走到这里这一行已经通过检查
-            if ["R", "L", "C", "V", "D", "S", "M", "K"].contains(&kw.as_str()) {
+            if ["R", "L", "C", "V", "D", "S", "T", "M", "K"].contains(&kw.as_str()) {
                 let key = |k: &str| tok.iter().find_map(|t| t.split_once('=').filter(|(a, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v));
                 let nodes = if kw == "K" { &tok[3..] } else { &tok[2..4] };
                 let text = match kw.as_str() {
@@ -503,7 +516,7 @@ impl Circuit {
                         (Some(a), Some(f)) => format!("~{a}V {f}Hz"),
                         _ => format!("{}V", tok[4]),
                     },
-                    "S" | "M" => key("gate").unwrap_or("").to_string(),
+                    "S" | "T" | "M" => key("gate").unwrap_or("").to_string(),
                     "K" => tok[2].to_string(),
                     _ => String::new(),
                 };
@@ -558,11 +571,12 @@ impl Circuit {
             wn: Vec<(usize, usize)>,
             ic: Option<f64>,
             ac: Option<(f64, f64, f64)>,
+            fire: Option<String>,
         }
         let mut bs: Vec<B> = vec![];
         for r in &raws {
             let mk = |kind, name: &str, a, b, v, vf, gate: Option<String>, ic| B {
-                kind, name: name.to_string(), a, b, v, vf, gate, turns: vec![], wn: vec![], ic, ac: None,
+                kind, name: name.to_string(), a, b, v, vf, gate, turns: vec![], wn: vec![], ic, ac: None, fire: None,
             };
             match r {
                 Raw::R(n, a, b, v) => bs.push(mk('R', n, node(a), node(b), *v, 0.0, None, None)),
@@ -574,6 +588,11 @@ impl Circuit {
                     bs.push(b);
                 }
                 Raw::Sw(n, a, b, ron, vf, g) => bs.push(mk('S', n, node(a), node(b), *ron, *vf, g.clone(), None)),
+                Raw::T(n, a, k, ron, vf, g) => {
+                    let mut b = mk('S', n, node(a), node(k), *ron, *vf, None, None);
+                    b.fire = Some(g.clone());
+                    bs.push(b);
+                }
                 Raw::K(n, turns, wn) => {
                     let mut b = mk('K', n, 0, 0, 0.0, 0.0, None, None);
                     b.turns = turns.clone();
@@ -675,11 +694,13 @@ impl Circuit {
                             cons_cols.push(r);
                         }
                         _ => {
+                            let find = |g: &String| gidx.get(g).copied().ok_or_else(|| tr!("{}：没有门极 {g}（要先写 GATE 行）", "{}: no gate {g} (add a GATE line)", b.name));
                             let ctl = match &b.gate {
-                                Some(g) => Ctl::Gate(*gidx.get(g).ok_or_else(|| tr!("{}：没有门极 {g}（要先写 GATE 行）", "{}: no gate {g} (add a GATE line)", b.name))?),
+                                Some(g) => Ctl::Gate(find(g)?),
                                 None => Ctl::Diode,
                             };
-                            switches.push(Switch { name: b.name.clone(), a, b: bb, br: r, ron: b.v, vf: b.vf, ctl, inhibit: None });
+                            let fire = b.fire.as_ref().map(find).transpose()?;
+                            switches.push(Switch { name: b.name.clone(), a, b: bb, br: r, ron: b.v, vf: b.vf, ctl, inhibit: None, fire });
                         }
                     }
                     probes.push(pz(format!("i({})", b.name), vec![(r, 1.0)]));
@@ -714,7 +735,7 @@ impl Circuit {
         for (n, zh, en) in [(switches.len(), "开关", "switches"), (gates.len(), "门极", "gates")] {
             if n > MAX_BITS {
                 let what = crate::lang::pick(zh, en);
-                return Err(tr!("网表里有 {n} 个{what}，最多 {MAX_BITS} 个（M 算两个开关：沟道和体二极管；D、S 各算一个）", "the netlist has {n} {what}; the limit is {MAX_BITS} (an M counts as two switches, its channel and its body diode; a D or an S counts as one)"));
+                return Err(tr!("网表里有 {n} 个{what}，最多 {MAX_BITS} 个（M 算两个开关：沟道和体二极管；D、S、T 各算一个）", "the netlist has {n} {what}; the limit is {MAX_BITS} (an M counts as two switches, its channel and its body diode; a D, an S or a T counts as one)"));
             }
         }
         // MOSFET 组

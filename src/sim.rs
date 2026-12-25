@@ -488,6 +488,34 @@ impl<'c> Sim<'c> {
         self.c.switches[i].inhibit.is_some_and(|g| self.s.gate_on[g])
     }
 
+    /// 现在处于 on 状态的二极管 / 晶闸管不看自己的判据：inhibited 的；关断着、门极又没开的晶闸管（正偏也不开通）。
+    /// 导通着的晶闸管和二极管完全一样，电流过零关断，不看门极。
+    #[inline]
+    fn blocked(&self, i: usize, on: bool) -> bool {
+        self.inhibited(i) || !on && self.c.switches[i].fire.is_some_and(|g| !self.s.gate_on[g])
+    }
+
+    /// 门极关掉时还没建立起电流的晶闸管（回路里别的管子没开，电流是 0 或只有 G_FLOAT 的漏电）不算导通，跟着门极关断
+    fn unlatch(&mut self) -> Result<(), String> {
+        let bits = self.s.bits;
+        let c = self.c;
+        if !c.switches.iter().enumerate().any(|(i, sw)| bits >> i & 1 == 1 && sw.fire.is_some_and(|g| !self.s.gate_on[g])) {
+            return Ok(());
+        }
+        self.ensure(bits)?;
+        let leak = if self.modes[&bits].floating {
+            c.switches.len() as f64 * G_FLOAT * self.quiet_volts(&self.sys(bits).z, &self.s.x)
+        } else {
+            0.0
+        };
+        for (i, sw) in c.switches.iter().enumerate() {
+            if bits >> i & 1 == 1 && sw.fire.is_some_and(|g| !self.s.gate_on[g]) && self.sys(bits).z.row_dot(sw.br, &self.s.x) <= leak.max(self.diode_tol(bits, i, true, &self.s.x)) {
+                self.s.bits &= !(1 << i);
+            }
+        }
+        Ok(())
+    }
+
     fn ensure(&mut self, bits: Bits) -> Result<(), String> {
         if !self.modes.contains_key(&bits) {
             // 节点悬空（例：四开关 Buck-Boost 四只管子全关，电感两头都没有接到任何地方）：带上漏电再算
@@ -588,10 +616,10 @@ impl<'c> Sim<'c> {
         let mut cands = vec![];
         let c = self.c;
         for (i, sw) in c.switches.iter().enumerate() {
-            if !matches!(sw.ctl, Ctl::Diode) || self.inhibited(i) {
+            let on = bits >> i & 1 == 1;
+            if !matches!(sw.ctl, Ctl::Diode) || self.blocked(i, on) {
                 continue;
             }
-            let on = bits >> i & 1 == 1;
             if self.diode_viol(bits, i, on, x1) > 0.0 {
                 cands.push(Guard::Sw(i, on));
             }
@@ -631,7 +659,7 @@ impl<'c> Sim<'c> {
             return 0.0;
         }
         let keep = KEEP_ABS.max(KEEP_REL * self.sys(bits).z.row_abs_dot(self.c.switches[i].br, x));
-        if -g <= keep {
+        if -g <= keep && !self.blocked(i, false) {
             let nb = bits ^ 1 << i;
             if self.ensure(nb).is_ok() && self.guard_val(nb, Guard::Sw(i, false), x) > self.diode_tol(nb, i, false, x) {
                 return 0.0;
@@ -647,10 +675,10 @@ impl<'c> Sim<'c> {
     fn excursion(&self, bits: Bits, g0v: &[f64], m0v: &[f64], g1v: &[f64], m1v: &[f64], t1v: &[f64], h: f64) -> Option<f64> {
         let mut best: Option<f64> = None;
         for (i, sw) in self.c.switches.iter().enumerate() {
-            if !matches!(sw.ctl, Ctl::Diode) || self.inhibited(i) {
+            let on = bits >> i & 1 == 1;
+            if !matches!(sw.ctl, Ctl::Diode) || self.blocked(i, on) {
                 continue;
             }
-            let on = bits >> i & 1 == 1;
             // 只看朝越界方向走的：导通侧找谷（< −thr），关断侧找峰（> thr）
             let sgn = if on { -1.0 } else { 1.0 };
             let (g0, g1) = (sgn * g0v[i], sgn * g1v[i]);
@@ -722,7 +750,7 @@ impl<'c> Sim<'c> {
                 Some((_, p)) => p.matvec(x),
                 None => x.to_vec(),
             };
-            let diodes = || c.switches.iter().enumerate().filter(|(i, sw)| matches!(sw.ctl, Ctl::Diode) && !self.inhibited(*i));
+            let diodes = || c.switches.iter().enumerate().filter(|(i, sw)| matches!(sw.ctl, Ctl::Diode) && !self.blocked(*i, nb >> i & 1 == 1));
             let most = |it: &mut dyn Iterator<Item = (usize, f64)>| it.fold(None, |m: Option<(usize, f64)>, v| if m.map_or(true, |m| v.1 > m.1) { Some(v) } else { m });
             let open = most(&mut diodes().filter(|(i, _)| nb >> i & 1 == 0).map(|(i, sw)| (i, Self::across(&sys.z, sw, &xp) - sw.vf)).filter(|v| v.1 > 100.0 * vmax));
             let shut = || most(&mut diodes().filter(|(i, _)| nb >> i & 1 == 1).map(|(i, sw)| (i, -sys.z.row_dot(sw.br, &xp))).filter(|v| v.1 > self.yield_resid));
@@ -736,6 +764,29 @@ impl<'c> Sim<'c> {
             seen.push(nb);
         }
         (nb != bits && self.ensure(nb).is_ok()).then_some(nb)
+    }
+
+    /// 开通 i 之后的开关组合。电源没有电感、管子又没有电阻时，i 一开就和正在导通的管子把电源短路，方程无解：
+    /// 实际上那只管子立刻被反压关断，换流瞬间完成。找出反压最高的那只一起关掉；找不到就照常开，由调用的地方报错。
+    fn turn_on(&mut self, bits: Bits, i: usize) -> Bits {
+        let nb = bits | 1 << i;
+        if self.ensure(nb).is_ok() {
+            return nb;
+        }
+        let c = self.c;
+        let x = self.s.x.clone();
+        let mut best: Option<(Bits, f64)> = None;
+        for (j, sw) in c.switches.iter().enumerate() {
+            let b = nb & !(1 << j);
+            if j == i || b == nb || !matches!(sw.ctl, Ctl::Diode) || self.ensure(b).is_err() {
+                continue;
+            }
+            let v = self.guard_val(b, Guard::Sw(j, false), &x);
+            if v <= self.diode_tol(b, j, false, &x) && self.guard_val(b, Guard::Sw(i, true), &x) >= -self.diode_tol(b, i, true, &x) && best.map_or(true, |m| v < m.1) {
+                best = Some((b, v));
+            }
+        }
+        best.map_or(nb, |m| m.0)
     }
 
     /// 二极管状态与当前 x 自洽：一次翻一个违反最严重的，直到没有违反
@@ -762,7 +813,7 @@ impl<'c> Sim<'c> {
                     let tol = 1e-9f64.max(resid * 1e-4);
                     let mut fixed = None;
                     for (i, sw) in c.switches.iter().enumerate() {
-                        if matches!(sw.ctl, Ctl::Diode) && bits >> i & 1 == 0 && !self.inhibited(i) {
+                        if matches!(sw.ctl, Ctl::Diode) && bits >> i & 1 == 0 && !self.blocked(i, false) {
                             let nb = bits | 1 << i;
                             if self.ensure(nb).is_err() {
                                 continue;
@@ -802,10 +853,10 @@ impl<'c> Sim<'c> {
             let x = self.s.x.clone();
             let mut worst: Option<(usize, f64)> = None;
             for (i, sw) in c.switches.iter().enumerate() {
-                if !matches!(sw.ctl, Ctl::Diode) || self.inhibited(i) {
+                let on = bits >> i & 1 == 1;
+                if !matches!(sw.ctl, Ctl::Diode) || self.blocked(i, on) {
                     continue;
                 }
-                let on = bits >> i & 1 == 1;
                 // 导通侧电流贴着 0（漂移级的负值）：关掉后若立刻正偏，说明电流正要从 0 往上长，留着导通（见 diode_viol）。
                 // （PFC+LLC 级联：整流管 D2 刚换流时 −1.05e-9 A 被关，关了又正偏 41 V，settle 来回翻转报错）
                 let viol = self.diode_viol(bits, i, on, &x);
@@ -822,7 +873,7 @@ impl<'c> Sim<'c> {
                         eprintln!("[settle] t={:.6e} flip {} (viol {v:.3e}) in [{}]: {}", self.s.t, c.switches[i].name,
                             c.describe_bits(bits), vals.join(" "));
                     }
-                    self.s.bits ^= 1 << i
+                    self.s.bits = if bits >> i & 1 == 1 { bits & !(1 << i) } else { self.turn_on(bits, i) };
                 }
                 None => {
                     if self.modes[&bits].floating {
@@ -960,6 +1011,7 @@ impl<'c> Sim<'c> {
             }
         }
         self.set_tk(tg);
+        self.unlatch()?;
         self.s.bits = self.gate_bits(self.s.bits);
         self.settle()?;
         self.reset_signs()?;
@@ -1163,7 +1215,7 @@ impl<'c> Sim<'c> {
                 }
                 Guard::Sw(i, on) => {
                     self.record(1, -1);
-                    self.s.bits ^= 1 << i;
+                    self.s.bits = if on { bits & !(1 << i) } else { self.turn_on(bits, i) };
                     self.settle()?;
                     self.reopened = (on && self.s.bits >> i & 1 == 1).then_some((i, self.s.tk));
                     self.reset_signs()?;

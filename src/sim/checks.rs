@@ -8,7 +8,7 @@
 //! - 周期稳态打靶的收敛判据：相对残差 < tol，或停滞在刻度量化 / 舍入的残差底（PssMonitor）；
 //! - 电感电流没有续流通路、被投影强制改变（清零）时计数并累计丢弃的储能（stats + 首次告警）。
 
-use super::{from_ticks, to_ticks, Sim, LEVELS, TICK};
+use super::{from_ticks, to_ticks, Sim, G_FLOAT, LEVELS, TICK};
 use crate::circuit::Bits;
 
 /// 能表示的最长时间（刻度）：2^62 个刻度 ≈ 4096 s。
@@ -236,16 +236,21 @@ impl<'c> Sim<'c> {
         self.stats.forced_commutations += 1;
         let c = self.c;
         let p = &self.sys(bits).p;
-        let (mut e0, mut e1) = (0.0, 0.0);
+        let (mut e0, mut e1, mut step) = (0.0, 0.0, 0.0f64);
         for el in c.elems.iter().filter(|e| e.kind == 'L') {
             if let Some(k) = c.probe_index(&format!("i({})", el.name)) {
                 let (i0, i1) = (p.row_dot(k, &self.s.x), p.row_dot(k, xp));
                 e0 += 0.5 * el.v * i0 * i0;
                 e1 += 0.5 * el.v * i1 * i1;
+                step = step.max((i0 - i1).abs());
             }
         }
         let lost = e0 - e1;
         if !(lost > CUT_REL * e0) {
+            return;
+        }
+        // 上一个开关组合有悬空节点时，断开的开关各带 G_FLOAT 的漏电，电感里就留着这么一点电流：不是真的被切断
+        if step <= c.switches.len() as f64 * G_FLOAT * self.quiet_volts(&self.sys(bits).z, &self.s.x) {
             return;
         }
         let st = &mut self.stats;
