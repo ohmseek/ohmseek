@@ -1,0 +1,34 @@
+* 孤岛微网：额定 4 kW 和 2 kW 的两台半桥逆变器并联带 230 Vac 负载，20 kHz；不用通信，靠频率和电压下垂按 2:1 分担功率，1 s 时负载加倍
+* Islanded microgrid: two half-bridge inverters rated 4 kW and 2 kW share a 230 Vac load, 20 kHz; frequency and voltage droop split the power 2:1 without communication; the load doubles at 1 s
+*
+* 跑法 / run: ohmseek examples/inverter/microgrid_droop.cir --ctl examples/inverter/microgrid_droop.c --tend 2 --trace 1.95 1.9502 --out microgrid_droop.csv --html microgrid_droop.html
+
+V  V1   p1 0   400
+V  V2   0 m1   400
+V  V3   p2 0   400
+V  V4   0 m2   400
+GATE G1 ext
+GATE G2 ext
+GATE G3 ext
+GATE G4 ext
+M  Q1   p1 a1  gate=G1 ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   a1 m1  gate=G2 ron=40m vf=0.8 rd=20m coss=200p
+M  Q3   p2 a2  gate=G3 ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   a2 m2  gate=G4 ron=40m vf=0.8 rd=20m coss=200p
+L  L1   a1 o1  1m
+C  C1   o1 0   10u
+L  L2   a2 o2  2m
+C  C2   o2 0   5u
+* 两条线路一样长，功率仍按额定值 2:1 分，靠的是下垂 / equal feeders: the 2:1 split comes from the droop
+L  Lg1  o1 bus 1m
+L  Lg2  o2 bus 1m
+R  RL   bus 0  35
+GATE STEP period=10 on=1 off=10
+S  S1   bus ls gate=STEP ron=1m
+R  RL2  ls 0   35
+.probe Vbus = v(bus)
+.probe Vo1 = v(o1)
+.probe Vo2 = v(o2)
+.probe io1 = i(Lg1)
+.probe io2 = i(Lg2)
+.probe iload = i(RL) + i(RL2)

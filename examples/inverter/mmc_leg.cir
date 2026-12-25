@@ -1,0 +1,40 @@
+* 模块化多电平（MMC）单相桥臂 ±400 V → 230 Vac / 2.3 kW，每臂两个半桥单元、每管 5 kHz，载波移相后输出纹波在 20 kHz；单元电容稳在 400 V
+* Modular multilevel converter (MMC) leg, +/-400 V to 230 Vac / 2.3 kW, two half-bridge cells per arm, 5 kHz per switch; phase-shifted carriers move the output ripple to 20 kHz and the cell capacitors hold 400 V
+*
+* 跑法 / run: ohmseek examples/inverter/mmc_leg.cir --ctl examples/inverter/mmc_leg.c --tend 0.6 --trace 0.58 0.6 --out mmc_leg.csv --html mmc_leg.html
+
+V  V1   p 0    400
+V  V2   0 m    400
+GATE G1 ext
+GATE G2 ext
+GATE G3 ext
+GATE G4 ext
+GATE G5 ext
+GATE G6 ext
+GATE G7 ext
+GATE G8 ext
+M  Q1   c1 p  gate=G1 ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   p n1  gate=G2 ron=40m vf=0.8 rd=20m coss=200p
+C  C1   c1 n1  2m
+M  Q3   c2 n1  gate=G3 ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   n1 n2  gate=G4 ron=40m vf=0.8 rd=20m coss=200p
+C  C2   c2 n2  2m
+M  Q5   c3 x3  gate=G5 ron=40m vf=0.8 rd=20m coss=200p
+M  Q6   x3 n3  gate=G6 ron=40m vf=0.8 rd=20m coss=200p
+C  C3   c3 n3  2m
+M  Q7   c4 n3  gate=G7 ron=40m vf=0.8 rd=20m coss=200p
+M  Q8   n3 m  gate=G8 ron=40m vf=0.8 rd=20m coss=200p
+C  C4   c4 m  2m
+L  La1  n2 o   5m
+L  La2  o x3   5m
+L  L1   o y    5m
+R  RL   y 0    23
+.probe Vout = v(o)
+.probe Io = i(L1)
+.probe Iup = i(La1)
+.probe Ilow = i(La2)
+.probe Vc1 = v(c1,n1)
+.probe Vc2 = v(c2,n2)
+.probe Vc3 = v(c3,n3)
+.probe Vc4 = v(c4,m)
+.ic v(c1)=800 v(n1)=400 v(c2)=800 v(n2)=400 v(o)=400 v(x3)=400 v(c3)=400 v(n3)=0 v(c4)=0

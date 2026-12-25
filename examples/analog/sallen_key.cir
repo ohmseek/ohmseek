@@ -1,0 +1,16 @@
+* 二阶 Sallen-Key 低通滤波器，1 kHz 巴特沃斯，输入 1 V 阶跃：输出过冲 4.3 %
+* Second-order Sallen-Key low-pass filter, 1 kHz Butterworth, 1 V step input: the output overshoots by 4.3 %
+*
+* 跑法 / run: ohmseek examples/analog/sallen_key.cir --tend 3m --out sallen_key.csv --html sallen_key.html
+
+V  Vin  in 0   1
+R  R1   in x   10k
+R  R2   x y    10k
+C  C1   x out  22.508n
+C  C2   y 0    11.254n
+E  U1   out 0  1e6*v(y,out)
+R  RL   out 0  10k
+.probe Vin = v(in)
+.probe Vo = v(out)
+.probe Vx = v(x)
+.period 100u

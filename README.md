@@ -72,7 +72,7 @@ cargo test --release
 | 图腾柱 PFC 的开关细节 | 同上，看峰值附近 100 µs 里每次开关动作 | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --trace 0.305 0.3051 --out pfc_sw.csv --html pfc_sw.html` |
 | 环路扫频 | 同步 Buck 的开环传函和环路增益 | 见 [docs/ac.md](docs/ac.md) |
 
-另外还有 40 个常见电路，分直流变换、PFC、整流和逆变四类，约一半是 C 代码闭环控制，都和手算公式核对过：见 [examples/README.md](examples/README.md)。
+另外还有 47 个常见电路，分直流变换、PFC、整流、逆变和模拟电路五类，约一半是 C 代码闭环控制，都和手算公式核对过：见 [examples/README.md](examples/README.md)。
 
 ### 控制算法用 C 写
 

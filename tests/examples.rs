@@ -84,6 +84,19 @@ const CASES: &[(&str, &str, &str, &str, f64, f64, f64)] = &[
     ("rectifier/swiss", "--ctl examples/rectifier/swiss.c --tend 0.1 --trace 0.085 0.08505", "Vo", "avg", 395.4, 0.01, 0.06), // Vo - drops
     ("rectifier/swiss", "--ctl examples/rectifier/swiss.c --tend 0.1 --trace 0.085 0.08505", "ea:ia", "pf", 1.0, 0.01, 0.06), // 1
     ("rectifier/swiss", "--ctl examples/rectifier/swiss.c --tend 0.1 --trace 0.085 0.08505", "ia", "rms", 10.827014315600133, 0.02, 0.06), // P/(3*Vph)
+    ("rectifier/thyristor_2pulse", "--tend 0.2 --from 0.16", "Idc", "avg", 10.163502165734426, 0.005, 0.0), // (2/pi*Vpk*cos(alpha) - 2*Vf)/R
+    ("rectifier/thyristor_6pulse", "--tend 0.2 --from 0.16", "Idc", "avg", 90.31358154179952, 0.005, 0.0), // (3*sqrt(2)/pi*VLL*cos(alpha) - 2*Vf)/(R + 3*w*Ls/pi)
+    ("analog/sallen_key", "--tend 3m", "Vo", "max", 1.0432139182637723, 0.002, 0.0), // 1 + exp(-pi)
+    ("dcdc/buck_type3", "--ctl examples/dcdc/buck_type3.c --tend 2.5m", "Vo", "avg", 3.3, 0.005, 0.0022), // Vref*(1+R1/Rb)
+    ("dcdc/buck_type3", "--ctl examples/dcdc/buck_type3.c --tend 2.5m", "Vo", "max", 3.3, 0.02, 0.0), // Vref*(1+R1/Rb)
+    ("inverter/mmc_leg", "--ctl examples/inverter/mmc_leg.c --tend 0.6 --trace 0.58 0.6", "Io", "rms", 9.947963282559831, 0.015, 0.4), // V/|R + jw(L + La/2)|
+    ("inverter/mmc_leg", "--ctl examples/inverter/mmc_leg.c --tend 0.6 --trace 0.58 0.6", "Vc1", "avg", 400.0, 0.01, 0.4), // Vdc/N
+    ("inverter/pv_inverter", "--ctl examples/inverter/pv_inverter.c --tend 0.5 --trace 0.48 0.4802", "Ppv", "avg", 3072.0, 0.02, 0.3), // Vmpp*Impp
+    ("inverter/pv_inverter", "--ctl examples/inverter/pv_inverter.c --tend 0.5 --trace 0.48 0.4802", "Vbus", "avg", 400.0, 0.01, 0.3), // Vref
+    ("inverter/pv_inverter", "--ctl examples/inverter/pv_inverter.c --tend 0.5 --trace 0.48 0.4802", "Vg:ig", "pf", 1.0, 0.003, 0.3), // 1
+    ("inverter/microgrid_droop", "--ctl examples/inverter/microgrid_droop.c --tend 2 --trace 1.95 1.9502", "io1", "rms", 8.761904761904761, 0.02, 1.8), // 2/3 * V/R
+    ("inverter/microgrid_droop", "--ctl examples/inverter/microgrid_droop.c --tend 2 --trace 1.95 1.9502", "io2", "rms", 4.3809523809523805, 0.03, 1.8), // 1/3 * V/R
+    ("inverter/microgrid_droop", "--ctl examples/inverter/microgrid_droop.c --tend 2 --trace 1.95 1.9502", "f1", "avg", 49.74809523809524, 0.0002, 1.8), // f0 - df*P/Prated
 ];
 
 /// CSV 里两列：（t_s，name）

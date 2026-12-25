@@ -1,0 +1,34 @@
+* 三相晶闸管整流桥 400 Vac，触发角 30°，约 466 V / 90 A；调触发角就能调直流电压
+* Three-phase thyristor bridge, 400 Vac, firing angle 30 degrees, about 466 V / 90 A; the firing angle sets the dc voltage
+*
+* 触发时刻从 a 相电压过零算起：30° 自然换相点 + 触发角 30° = 3.333 ms，六只依次相差 60°；脉冲宽 90°，保证上下两只同时有触发
+* Firing instants count from the zero crossing of phase a: 30 degrees natural commutation + 30 degrees firing angle = 3.333 ms, 60 degrees apart; pulses are 90 degrees wide so that an upper and a lower device are always gated together
+*
+* 跑法 / run: ohmseek examples/rectifier/thyristor_6pulse.cir --tend 0.2 --from 0.16 --out thyristor_6pulse.csv --html thyristor_6pulse.html
+
+GATE G1 period=20m on=3.33333m off=8.33333m
+GATE G2 period=20m on=6.66667m off=11.66667m
+GATE G3 period=20m on=10m off=15m
+GATE G4 period=20m on=13.33333m off=18.33333m
+GATE G5 period=20m on=16.66667m off=1.66667m
+GATE G6 period=20m on=0 off=5m
+V  Va   a0 0 0 amp=326.6 f=50 ph=0
+V  Vb   b0 0 0 amp=326.6 f=50 ph=-120
+V  Vc   c0 0 0 amp=326.6 f=50 ph=120
+L  La   a0 a   0.5m
+L  Lb   b0 b   0.5m
+L  Lc   c0 c   0.5m
+T  T1   a p    gate=G1 vf=0.9 ron=5m
+T  T4   m a    gate=G4 vf=0.9 ron=5m
+T  T3   b p    gate=G3 vf=0.9 ron=5m
+T  T6   m b    gate=G6 vf=0.9 ron=5m
+T  T5   c p    gate=G5 vf=0.9 ron=5m
+T  T2   m c    gate=G2 vf=0.9 ron=5m
+L  Ldc  p q    20m
+R  RL   q m    5
+.probe ia = i(La)
+.probe ib = i(Lb)
+.probe ic = i(Lc)
+.probe Vrect = v(p,m)
+.probe Idc = i(Ldc)
+.period 20m

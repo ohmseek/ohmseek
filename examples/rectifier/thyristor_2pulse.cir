@@ -1,0 +1,19 @@
+* 单相晶闸管全控桥 230 Vac，触发角 60°，电感负载，约 102 V / 10 A：电感让电流连续，电源电压过零后桥仍导通，输出出现负电压
+* Single-phase fully controlled thyristor bridge, 230 Vac, firing angle 60 degrees, inductive load, about 102 V / 10 A: the inductor keeps the current flowing past the voltage zero crossing, so the output goes negative for part of each half cycle
+*
+* 跑法 / run: ohmseek examples/rectifier/thyristor_2pulse.cir --tend 0.2 --from 0.16 --out thyristor_2pulse.csv --html thyristor_2pulse.html
+
+GATE G1 period=20m on=3.33333m off=5m
+GATE G2 period=20m on=13.33333m off=15m
+V  Vac  l n 0 amp=325.27 f=50
+T  T1   l p    gate=G1 vf=0.9 ron=5m
+T  T2   0 l    gate=G2 vf=0.9 ron=5m
+T  T3   n p    gate=G2 vf=0.9 ron=5m
+T  T4   0 n    gate=G1 vf=0.9 ron=5m
+L  L1   p vo   100m
+R  RL   vo 0   10
+.probe Vac = v(l,n)
+.probe iac = i(Vac)
+.probe Vrect = v(p)
+.probe Idc = i(L1)
+.period 20m

@@ -1,0 +1,34 @@
+* 单相两级光伏并网逆变器：光伏串 320 V / 3.07 kW → Boost → 400 V 母线 → 230 Vac 电网，20 kHz，扰动观察法跟踪最大功率
+* Single-phase two-stage photovoltaic inverter: 320 V / 3.07 kW string, boost stage, 400 V bus, 230 Vac grid, 20 kHz, perturb-and-observe maximum power point tracking
+*
+* 光伏串用 10 A 电流源加两段二极管折线代替，最大功率点在第二个拐点 320 V / 9.6 A。
+* The string is a 10 A current source with a two-segment diode curve; the maximum power point is the second corner, 320 V / 9.6 A.
+*
+* 跑法 / run: ohmseek examples/inverter/pv_inverter.cir --ctl examples/inverter/pv_inverter.c --tend 0.5 --trace 0.48 0.4802 --out pv_inverter.csv --html pv_inverter.html
+
+G  Isc  0 pv   10
+D  D1   pv 0   vf=280 ron=100
+D  D2   pv 0   vf=320 ron=4
+C  Cpv  pv 0   220u
+GATE GB ext
+GATE AH ext
+GATE AL ext
+GATE BH ext
+GATE BL ext
+L  L1   pv x   1.5m
+M  Q5   x 0    gate=GB ron=40m vf=0.8 rd=20m coss=200p
+D  D5   x bus  vf=1 ron=20m
+C  Cbus bus 0  1000u
+M  Q1   bus a  gate=AH ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   a 0    gate=AL ron=40m vf=0.8 rd=20m coss=200p
+M  Q3   bus b  gate=BH ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   b 0    gate=BL ron=40m vf=0.8 rd=20m coss=200p
+L  L2   a g    2m
+V  Vgrid g b   0 amp=325.27 f=50
+.probe Vpv = v(pv)
+.probe Ipv = i(Isc) - i(D1) - i(D2)
+.probe iL = i(L1)
+.probe Vbus = v(bus)
+.probe Vg = v(g,b)
+.probe ig = i(L2)
+.ic v(pv)=356.9 v(bus)=400

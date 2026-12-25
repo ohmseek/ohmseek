@@ -1,0 +1,39 @@
+* 同步 Buck 12 V → 3.3 V，500 kHz，运放搭的三型补偿网络：1.5 ms 时负载从 5 A 跳到 10 A
+* Synchronous buck, 12 V to 3.3 V, 500 kHz, with a type 3 compensator built around an op-amp: load step from 5 A to 10 A at 1.5 ms
+*
+* 补偿网络 / compensator：R2 C2 和 (R1+R3) C3 各给一个 5.6 kHz 零点，抵消 LC 的双极点（7.5 kHz）；R3 C3 的极点在 177 kHz（对消电容 ESR 零点），
+* R2 C1 的极点在 250 kHz；设计穿越频率 50 kHz。Rref、Cref 是软起动。
+* Two zeros at 5.6 kHz offset the LC double pole (7.5 kHz); poles at 177 kHz (the output-capacitor ESR zero) and 250 kHz; designed
+* crossover 50 kHz. Rref and Cref give the soft start.
+*
+* 跑法 / run: ohmseek examples/dcdc/buck_type3.cir --ctl examples/dcdc/buck_type3.c --tend 2.5m --out buck_type3.csv --html buck_type3.html
+
+V  Vin  vin 0  12
+GATE HS ext
+GATE LS ext
+M  Q1   vin sw gate=HS ron=5m vf=0.7 rd=5m single=1
+M  Q2   sw 0   gate=LS ron=3m vf=0.7 rd=5m single=1
+L  L1   sw vo  1.5u
+R  ESR  vo c   3m
+C  Co   c 0    300u
+R  RL   vo 0   0.66
+GATE STEP period=100m on=1.5m off=100m
+S  S1   vo ls  gate=STEP ron=0.1m
+R  RL2  ls 0   0.66
+* 误差放大器和三型网络 / error amplifier and type 3 network
+R  R1   vo fb  10k
+R  R3   vo r3  326
+C  C3   r3 fb  2.76n
+R  Rb   fb 0   3.2k
+R  R2   fb r2  4.1k
+C  C2   r2 ea  6.9n
+C  C1   fb ea  155p
+E  U1   ea 0   1e5*v(ref,fb) min=0 max=1
+V  Vref vr 0   0.8
+R  Rref vr ref 10k
+C  Cref ref 0  22n
+.probe Vo = v(vo)
+.probe iL = i(L1)
+.probe Vea = v(ea)
+.probe Io = i(RL) + i(RL2)
+.period 2u
