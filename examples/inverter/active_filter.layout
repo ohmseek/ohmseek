@@ -1,40 +1,33 @@
 # 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
 at Vg 2 12 v
-at L1 9 6 -v
-at Q1 14 7 v
-at Q2 14 17 v
-at Q3 20 7 v
-at Q4 20 17 v
-at Cdc 28 12 v
-at D1 35 7 -v
-at D2 35 17 -v
-at D3 41 7 -v
-at D4 41 17 -v
-at Ldc 48 4 h
-at RL 54 12 v
-wire p 14,4 28,4
-wire p 14,5 14,4
-wire p 20,5 20,4
-wire p 28,10 28,4
-wire m 14,22 28,22
-wire m 14,19 14,22
-wire m 20,19 20,22
-wire m 28,14 28,22
-wire rp 35,4 46,4
-wire rp 35,5 35,4
-wire rp 41,5 41,4
-wire rm 35,22 54,22
-wire rm 35,19 35,22
-wire rm 41,19 41,22
-wire rm 54,14 54,22
-wire g 2,10 2,1 32,1 32,12 35,12
-wire g 9,1 9,4
-wire a 9,8 9,12 14,12
-wire a 14,9 14,15
-wire 0 20,9 20,15
-wire 0 20,13 25,13 25,29
-wire 0 41,9 41,15
-wire 0 41,13 44,13 44,29
-wire 0 2,14 2,29 44,29
-wire g 35,9 35,15
-wire y 50,4 54,4 54,10
+at L1 15 12 -h
+at Q1 21 7 v
+at Q2 21 17 v
+at Q3 27 7 v
+at Q4 27 17 v
+at Cdc 35 12 v
+at D1 46 7 -v
+at D2 46 17 -v
+at D3 52 7 -v
+at D4 52 17 -v
+at Ldc 59 4 h
+at RL 65 12 v
+wire p 21,5 21,4 35,4 35,10
+wire p 27,5 27,4
+wire m 21,19 21,22 35,22 35,14
+wire m 27,19 27,22
+wire rp 46,5 46,4 57,4
+wire rp 52,5 52,4
+wire rm 46,19 46,22 65,22 65,14
+wire rm 52,19 52,22
+wire g 2,10 2,1 42,1 42,12 46,12
+wire g 11,1 11,12 13,12
+wire g 46,9 46,15
+wire a 17,12 21,12
+wire a 21,9 21,15
+wire 0 27,9 27,15
+wire 0 27,12 32,12 32,26
+wire 0 52,9 52,15
+wire 0 52,12 55,12 55,26
+wire 0 2,14 2,26 55,26
+wire y 61,4 65,4 65,10
