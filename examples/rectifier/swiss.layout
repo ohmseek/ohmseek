@@ -1,83 +1,84 @@
 # 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
 at Va 4 8 -h
-at Vb 4 13 -h
-at Vc 4 18 -h
-wire 0 2,8 0,8 0,18 2,18
-wire 0 0,13 2,13
+at Vb 4 15 -h
+at Vc 4 22 -h
+wire 0 2,8 0,8 0,22 2,22
+wire 0 0,15 2,15
 wire a0 6,8 8,8
-wire b0 6,13 8,13
-wire c0 6,18 8,18
+wire b0 6,15 8,15
+wire c0 6,22 8,22
 at La 10 8 h
-at Lb 10 13 h
-at Lc 10 18 h
-at Ra 15 23 v
-at Ca 15 28 v
-at Rb 20 23 v
-at Cb 20 28 v
-at Rc 25 23 v
-at Cc 25 28 v
-at Da1 32 4 -v
-at Da2 32 26 -v
-at Sa 37 8 h gated
-at Db1 44 4 -v
-at Db2 44 26 -v
-at Sb 49 13 h gated
-at Dc1 56 4 -v
-at Dc2 56 26 -v
-at Sc 61 18 h gated
-at Q1 70 1 h
-at Q2 70 30 -h
-at D1 75 11 -v
-at D2 75 26 -v
-at L1 81 1 h
-at L2 81 30 -h
-at Co 86 16 v
-at RL 92 16 v
-at Cp 65 11 v
-at Cn 65 26 v
-wire x 32,1 68,1
-wire x 32,2 32,1
-wire x 44,2 44,1
-wire x 56,2 56,1
-wire x 65,9 65,1
-wire y 32,30 68,30
-wire y 32,28 32,30
-wire y 44,28 44,30
-wire y 56,28 56,30
-wire y 65,28 65,30
-wire op 83,1 92,1
-wire op 86,14 86,1
-wire op 92,14 92,1
-wire on 83,30 92,30
-wire on 86,18 86,30
-wire on 92,18 92,30
-wire a 12,8 32,8
-wire a 15,8 15,21
-wire a1 15,25 15,26
-wire a 32,8 35,8
-wire a 32,6 32,8
-wire a 32,8 32,24
-wire z 39,8 39,21
-wire b 12,13 44,13
-wire b 20,13 20,21
-wire b1 20,25 20,26
-wire b 44,13 47,13
-wire b 44,6 44,13
-wire b 44,13 44,24
-wire z 51,13 51,21
-wire c 12,18 56,18
-wire c 25,18 25,21
-wire c1 25,25 25,26
-wire c 56,18 59,18
-wire c 56,6 56,18
-wire c 56,18 56,24
-wire z 63,18 63,21
-wire z 39,21 75,21
-wire z 65,13 65,21
-wire z 65,21 65,24
-wire z 75,13 75,21
-wire z 75,21 75,24
-wire s1 72,1 79,1
-wire s1 75,1 75,9
-wire s2 72,30 79,30
-wire s2 75,28 75,30
+at Lb 10 15 h
+at Lc 10 22 h
+at Ra 15 27 v
+at Ca 15 32 v
+at Rb 21 27 v
+at Cb 21 32 v
+at Rc 27 27 v
+at Cc 27 32 v
+at Da1 35 4 -v
+at Da2 35 30 -v
+at Sa 40 8 h gated
+at Db1 47 4 -v
+at Db2 47 30 -v
+at Sb 52 15 h gated
+at Dc1 59 4 -v
+at Dc2 59 30 -v
+at Sc 64 22 h gated
+at Q1 73 1 h
+at Q2 73 34 -h
+at D1 78 11 -v
+at D2 78 30 -v
+at L1 84 1 h
+at L2 84 34 -h
+at Co 89 18 v
+at RL 95 18 v
+at Cp 68 11 v
+at Cn 68 30 v
+wire x 35,1 71,1
+wire x 35,2 35,1
+wire x 47,2 47,1
+wire x 59,2 59,1
+wire x 68,9 68,1
+wire y 35,34 71,34
+wire y 35,32 35,34
+wire y 47,32 47,34
+wire y 59,32 59,34
+wire y 68,32 68,34
+wire op 86,1 95,1
+wire op 89,16 89,1
+wire op 95,16 95,1
+wire on 86,34 95,34
+wire on 89,20 89,34
+wire on 95,20 95,34
+wire a 12,8 35,8
+wire a 15,8 15,25
+wire a1 15,29 15,30
+wire a 35,8 38,8
+wire a 35,6 35,8
+wire a 35,8 35,28
+wire z 42,8 42,25
+wire b 12,15 47,15
+wire b 21,15 21,25
+wire b1 21,29 21,30
+wire b 47,15 50,15
+wire b 47,6 47,15
+wire b 47,15 47,28
+wire z 54,15 54,25
+wire c 12,22 59,22
+wire c 27,22 27,25
+wire c1 27,29 27,30
+wire c 59,22 62,22
+wire c 59,6 59,22
+wire c 59,22 59,28
+wire z 66,22 66,25
+wire z 42,25 78,25
+wire z 68,13 68,25
+wire z 68,25 68,28
+wire z 78,13 78,25
+wire z 78,25 78,28
+wire s1 75,1 82,1
+wire s1 78,1 78,9
+wire s2 75,34 82,34
+wire s2 78,32 78,34
+wire 0 0,22 0,24

@@ -1,59 +1,60 @@
 # 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
 at Va 4 8 -h
-at Vb 4 13 -h
-at Vc 4 18 -h
-wire 0 2,8 0,8 0,18 2,18
-wire 0 0,13 2,13
+at Vb 4 15 -h
+at Vc 4 22 -h
+wire 0 2,8 0,8 0,22 2,22
+wire 0 0,15 2,15
 wire a0 6,8 8,8
-wire b0 6,13 8,13
-wire c0 6,18 8,18
+wire b0 6,15 8,15
+wire c0 6,22 8,22
 at La 10 8 h
-at Lb 10 13 h
-at Lc 10 18 h
+at Lb 10 15 h
+at Lc 10 22 h
 at Da1 16 4 -v
-at Da2 16 26 -v
+at Da2 16 30 -v
 at Qa1 22 8 h
 at Qa2 27 8 -h
 at Db1 31 4 -v
-at Db2 31 26 -v
-at Qb1 37 13 h
-at Qb2 42 13 -h
+at Db2 31 30 -v
+at Qb1 37 15 h
+at Qb2 42 15 -h
 at Dc1 46 4 -v
-at Dc2 46 26 -v
-at Qc1 52 18 h
-at Qc2 57 18 -h
+at Dc2 46 30 -v
+at Qc1 52 22 h
+at Qc2 57 22 -h
 at C1 72 10 v
-at C2 72 26 v
-at RL 78 16 v
+at C2 72 30 v
+at RL 78 18 v
 wire bus 16,1 78,1
 wire bus 16,2 16,1
 wire bus 31,2 31,1
 wire bus 46,2 46,1
 wire bus 72,8 72,1
-wire bus 78,14 78,1
-wire m 16,30 78,30
-wire m 16,28 16,30
-wire m 31,28 31,30
-wire m 46,28 46,30
-wire m 72,28 72,30
-wire m 78,18 78,30
+wire bus 78,16 78,1
+wire m 16,34 78,34
+wire m 16,32 16,34
+wire m 31,32 31,34
+wire m 46,32 46,34
+wire m 72,32 72,34
+wire m 78,20 78,34
 wire a 12,8 16,8
 wire a 16,8 20,8
 wire a 16,6 16,8
-wire a 16,8 16,24
+wire a 16,8 16,28
 wire xa 24,8 25,8
-wire mid 29,8 29,21
-wire b 12,13 31,13
-wire b 31,13 35,13
-wire b 31,6 31,13
-wire b 31,13 31,24
-wire xb 39,13 40,13
-wire mid 44,13 44,21
-wire c 12,18 46,18
-wire c 46,18 50,18
-wire c 46,6 46,18
-wire c 46,18 46,24
-wire xc 54,18 55,18
-wire mid 59,18 59,21
-wire mid 29,21 72,21
-wire mid 72,12 72,24
+wire mid 29,8 29,25
+wire b 12,15 31,15
+wire b 31,15 35,15
+wire b 31,6 31,15
+wire b 31,15 31,28
+wire xb 39,15 40,15
+wire mid 44,15 44,25
+wire c 12,22 46,22
+wire c 46,22 50,22
+wire c 46,6 46,22
+wire c 46,22 46,28
+wire xc 54,22 55,22
+wire mid 59,22 59,25
+wire mid 29,25 72,25
+wire mid 72,12 72,28
+wire 0 0,22 0,24

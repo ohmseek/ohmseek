@@ -1,50 +1,51 @@
 # 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
 at Va 4 2 -h
-at Vb 4 7 -h
-at Vc 4 12 -h
-wire 0 2,2 0,2 0,12 2,12
-wire 0 0,7 2,7
-at Sau 11 18 v gated
-at Sbu 16 18 v gated
-at Scu 21 18 v gated
-at Sav 27 18 v gated
-at Sbv 32 18 v gated
-at Scv 37 18 v gated
-at Saw 43 18 v gated
-at Sbw 48 18 v gated
-at Scw 53 18 v gated
-at Lu 16 26 v
-at Ru 16 32 v
-at Lv 32 26 v
-at Rv 32 32 v
-at Lw 48 26 v
-at Rw 48 32 v
-wire u 11,20 11,22 16,22
-wire u 16,22 21,22
-wire u 21,20 21,22
-wire u 16,20 16,22
-wire u 16,22 16,24
-wire u1 16,28 16,30
-wire v 27,20 27,22 32,22
-wire v 32,22 37,22
-wire v 37,20 37,22
-wire v 32,20 32,22
-wire v 32,22 32,24
-wire v1 32,28 32,30
-wire w 43,20 43,22 48,22
-wire w 48,22 53,22
-wire w 53,20 53,22
-wire w 48,20 48,22
-wire w 48,22 48,24
-wire w1 48,28 48,30
-wire nn 16,34 16,36 48,36 48,34
-wire nn 32,34 32,36
-wire a 6,2 43,2 43,16
-wire a 11,2 11,16
-wire a 27,2 27,16
-wire b 6,7 48,7 48,16
-wire b 16,7 16,16
-wire b 32,7 32,16
-wire c 6,12 53,12 53,16
-wire c 21,12 21,16
-wire c 37,12 37,16
+at Vb 4 9 -h
+at Vc 4 16 -h
+wire 0 2,2 0,2 0,16 2,16
+wire 0 0,9 2,9
+at Sau 11 22 v gated
+at Sbu 16 22 v gated
+at Scu 21 22 v gated
+at Sav 27 22 v gated
+at Sbv 32 22 v gated
+at Scv 37 22 v gated
+at Saw 43 22 v gated
+at Sbw 48 22 v gated
+at Scw 53 22 v gated
+at Lu 16 30 v
+at Ru 16 36 v
+at Lv 32 30 v
+at Rv 32 36 v
+at Lw 48 30 v
+at Rw 48 36 v
+wire u 11,24 11,26 16,26
+wire u 16,26 21,26
+wire u 21,24 21,26
+wire u 16,24 16,26
+wire u 16,26 16,28
+wire u1 16,32 16,34
+wire v 27,24 27,26 32,26
+wire v 32,26 37,26
+wire v 37,24 37,26
+wire v 32,24 32,26
+wire v 32,26 32,28
+wire v1 32,32 32,34
+wire w 43,24 43,26 48,26
+wire w 48,26 53,26
+wire w 53,24 53,26
+wire w 48,24 48,26
+wire w 48,26 48,28
+wire w1 48,32 48,34
+wire nn 16,38 16,40 48,40 48,38
+wire nn 32,38 32,40
+wire a 6,2 43,2 43,20
+wire a 11,2 11,20
+wire a 27,2 27,20
+wire b 6,9 48,9 48,20
+wire b 16,9 16,20
+wire b 32,9 32,20
+wire c 6,16 53,16 53,20
+wire c 21,16 21,20
+wire c 37,16 37,20
+wire 0 0,16 0,18
