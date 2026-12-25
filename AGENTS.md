@@ -70,7 +70,7 @@ One element per line. The first word is the type and the second is the name, so 
 | `GATE name ext` | Gate driven by C control code, see `--ctl` below |
 | `.probe name = expr` | Named signal: a sum of `[number*]signal` terms, for example `i(Lr) - i(Lm)`, `v(a,b)`, `0.5*v(c)`. No products of signals |
 | `.watch signal ...` | Insert exact samples where these signals cross zero |
-| `.ic v(node)=5 i(L1)=2` | Initial values: node voltages and inductor currents only. If only one end of an ungrounded voltage source has a value, the other end follows from the source voltage at t = 0 |
+| `.ic v(node)=5 i(L1)=2` | Initial values: node voltages and inductor currents only. If only one end of an ungrounded voltage source has a value, the other end follows from the source voltage at t = 0. A node without a value starts at 0 V, so a capacitor with neither end grounded can start charged: give both ends, `.ic v(a)=48 v(b)=0`. A note on stderr names such capacitors |
 | `.period 10u` | Period used by `--pss` (default: that of the first gate) |
 
 - Ground is `0` or `gnd`. Suffixes: `f p n u m k meg g`, any case. `m` is milli and `meg` is 1e6. Do not write units: `10u`, not `10uH`.
@@ -125,7 +125,7 @@ The C file defines `OHMSEEK_CTL_FOR 2`, includes `ohmseek_ctl.h` (supplied by th
 - `pwm->gate[k].on`, `.off`: gate k conducts from `on` to `off`, as fractions of the period from 0 to 1. `on` > `off` wraps around the end of the period; equal values keep it off.
 - `pwm->extra[k][0..2]`: up to three more pulses per period for gate k, written the same way. The gate conducts during all of them; pulses that overlap or touch are joined. Leave them alone if one pulse is enough.
 - `ohmseek_leg(pwm, hi, lo, duty, phase, dead)` fills in a complementary pair: `gate[hi]` conducts for `duty` starting at `phase`, `gate[lo]` for the rest, and each turn-on is delayed by `dead` seconds. Set `pwm->freq` first.
-- New values take effect together at the start of the next PWM period. The first PWM period has no pulses.
+- New values take effect together at the start of the next PWM period. The first PWM period has no pulses: the step at t = 0 only prepares the second one. An inductor with an initial current loses part of it through the diodes during that period, so a run that starts from an operating point begins with a small dip.
 - `pwm->off = 1` turns every gate off at once; after it goes back to 0, pulses resume at the start of the next period.
 
 | Topology | In `ohmseek_ctl_step` |
@@ -290,6 +290,7 @@ Low-priority background processes are fine: on CPUs with performance and efficie
 ## Limits to tell the user about
 
 - Switches are ideal apart from resistance, forward voltage and a fixed Coss. There is no nonlinear Coss, reverse recovery or core saturation, and switching loss is not calculated. Conduction loss can be computed from the waveforms; do not present it as total efficiency.
+- An open switch is a perfect open circuit. The one exception: when a switch state leaves part of the circuit connected to nothing, for example all four switches of a four-switch buck-boost off at zero current, every open switch gets 1 megohm in that state so the floating voltages are defined.
 - C code runs at its sampling instants with no execution time, interrupts or ADC quantization unless the code models them.
 - Simulation does not replace measurement, least of all for safety-critical or high-voltage hardware.
 - `--ctl` compiles and runs the C file as a normal program on this computer. Read a control file from someone else before running it.

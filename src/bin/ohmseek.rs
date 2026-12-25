@@ -44,6 +44,13 @@ fn page(h: &str, c: &Circuit, path: &str, net: &str, csv: &str, ctl: Option<ohms
     ohmseek::html::write(h, [&name, &name], csv, &ohmseek::layout::drawing_for(c, path)?, &src)
 }
 
+/// 从初值跑瞬态时，提示网表里没写全的初值
+fn notes(c: &Circuit) {
+    for w in &c.notes {
+        eprintln!("{}", tr!("[ohmseek] 提示：{w}", "[ohmseek] note: {w}"));
+    }
+}
+
 /// C 控制代码闭环
 fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> Result<(), String> {
     if args.iter().any(|a| a == "--pss" || a == "--from") {
@@ -61,6 +68,7 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> R
     let mut sim = Sim::new(c, hmax)?;
     sim.keep = keep;
     let mut ctl = PwmCtl::new(&lib, c)?;
+    notes(c);
     let t0 = Instant::now();
     let rows = ohmseek::ctl::run_traced(&mut sim, &mut ctl, tend, win)?;
     let wall = t0.elapsed().as_secs_f64();
@@ -141,6 +149,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     } else {
         let tend = num("--tend", period.map_or(1e-3, |p| 10.0 * p))?;
         let from = num("--from", 0.0)?;
+        notes(&c);
         if from > 0.0 {
             sim.run_until(from)?;
         }

@@ -210,6 +210,8 @@ pub struct Circuit {
     pub watch: Vec<usize>,
     pub period: Option<f64>,
     pub x0: Vec<f64>, // 初始状态（含末尾 u：1, sin=0, cos=1, …）
+    /// 初值没写全、但不算错的地方（从初值跑瞬态时提示；求稳态时初值不影响结果，不用提）
+    pub notes: Vec<String>,
     e: DMat,
     m0: DMat,
     b0: DMat, // n×nu
@@ -892,13 +894,44 @@ impl Circuit {
                 break;
             }
         }
+        // 两端都不接地的电容：没写初值的节点按 0 V 算，电容可能一开始就带着电压，而网表里看不出来。提一句，不改结果。
+        // 接在电源上的节点电压由电源定，算写明了。MOSFET 的 Coss 不提（几乎每个半桥都这样，第一次开关就过去了）
+        let mut known: Vec<Option<f64>> = std::iter::once(Some(0.0)).chain((0..nn).map(|_| None)).collect();
+        loop {
+            let mut more = false;
+            for b in bs.iter().filter(|b| b.kind == 'V') {
+                let v = b.v + b.ac.map_or(0.0, |(amp, _, ph)| amp * ph.sin());
+                match (known[b.a], known[b.b]) {
+                    (Some(x), None) => { known[b.b] = Some(x - v); more = true; }
+                    (None, Some(y)) => { known[b.a] = Some(y + v); more = true; }
+                    _ => {}
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+        for i in 0..nn {
+            if given[i] && known[i + 1].is_none() {
+                known[i + 1] = Some(vnode[i]);
+            }
+        }
+        let mut notes = vec![];
+        for b in bs.iter().filter(|b| b.kind == 'C' && b.a > 0 && b.b > 0 && !b.name.ends_with(".coss")) {
+            let v = known[b.a].unwrap_or(0.0) - known[b.b].unwrap_or(0.0);
+            let free = if known[b.a].is_none() { b.a } else { b.b };
+            if v != 0.0 && known[free].is_none() {
+                let (c, x, y, f) = (&b.name, &nodes[b.a], &nodes[b.b], &nodes[free]);
+                notes.push(tr!("电容 {c} 两端都不接地，t = 0 时带 {v} V：v({f}) 没写初值，按 0 V 算。用 .ic v({x})=… v({y})=… 写明它的初始电压；本来就要这样，写上 v({f})=0", "neither end of capacitor {c} is grounded and it starts with {v} V: v({f}) has no initial value, so it is taken as 0 V. State the initial voltage with .ic v({x})=... v({y})=...; if this is what you want, write v({f})=0"));
+            }
+        }
         for (kk, &d) in d_idx.iter().enumerate() {
             if d < nn {
                 x0[kk] = (0..nn).map(|i| q.at(i, d) * vnode[i]).sum();
             }
         }
         Ok(Circuit {
-            title, nodes, n, nd, nu, omega, switches, gates, mosfets, probes, elems, parts: vec![], watch, period, x0,
+            title, nodes, n, nd, nu, omega, switches, gates, mosfets, probes, elems, parts: vec![], watch, period, x0, notes,
             e: t.transpose().matmul(&e).matmul(&t), m0: m, b0: bv, t, d_idx, a_idx, a_rows, rows2, c_idx: cons_cols, nr: r, crows: cons_rows,
         })
     }
@@ -1363,6 +1396,25 @@ mod tests {
         // 单端接地照常
         let c = Circuit::parse("V V1 a 0 1\nR R1 a b 1k\nC C1 0 b 1u ic=5\n").unwrap();
         assert!((c.x0[0] + 5.0).abs() < 1e-12 || (c.x0[0] - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn note_on_floating_cap_without_ic() {
+        let notes = |n: &str| Circuit::parse(n).unwrap().notes;
+        let src = "V V1 x 0 10\nC C1 x y 1u\nR R1 y 0 1k\n";
+        let n = notes(src);
+        assert!(n.len() == 1 && n[0].contains("C1") && n[0].contains("10 V") && n[0].contains("v(y)=0"), "{n:?}");
+        // 写明了就不提：接电源的那端由电源定
+        assert!(notes(&format!("{src}.ic v(y)=5\n")).is_empty());
+        assert!(notes(&format!("{src}.ic v(y)=0\n")).is_empty());
+        // 只写了一端
+        let two = "R R0 a 0 1k\nR R1 b 0 1k\nC C1 a b 1u\n";
+        let n = notes(&format!("{two}.ic v(b)=100\n"));
+        assert!(n.len() == 1 && n[0].contains("-100 V") && n[0].contains("v(a)=0"), "{n:?}");
+        // 从 0 V 开始的、一端接地的、MOSFET 的 Coss：不提
+        assert!(notes(two).is_empty());
+        assert!(notes("V V1 x 0 10\nR R1 x y 1k\nC C1 y 0 1u\n").is_empty());
+        assert!(notes("V V1 x 0 10\nM Q1 x y gate=G ron=1m coss=100p\nR R1 y 0 1k\nGATE G period=1u on=0 off=0.5u\n").is_empty());
     }
 
     #[test]
