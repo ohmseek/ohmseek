@@ -905,6 +905,11 @@ impl Circuit {
 
     /// 开关组合（bit i = 第 i 个开关导通）下的线性系统
     pub fn mode(&self, bits: u64) -> Result<ModeSys, String> {
+        self.mode_leak(bits, 0.0)
+    }
+
+    /// 同上，断开的开关另并一个漏电导 g（S）；g = 0 就是理想断开
+    pub fn mode_leak(&self, bits: u64, g: f64) -> Result<ModeSys, String> {
         let n = self.n;
         let nu = self.nu;
         let mut m = self.m0.clone();
@@ -920,7 +925,11 @@ impl Circuit {
                 m.set(r, r, -s.ron);
                 b.set(r, 0, -s.vf);
             } else {
-                // 0 = −i（开路）
+                // 0 = g·(va − vb) − i（g = 0：开路）
+                if g > 0.0 {
+                    if let Some(c) = vi(s.a) { m.add(r, c, g); }
+                    if let Some(c) = vi(s.b) { m.add(r, c, -g); }
+                }
                 m.set(r, r, -1.0);
             }
         }
@@ -1117,6 +1126,12 @@ impl Circuit {
             p.add(pi, nd, pr.one);
         }
         Ok(ModeSys { a: aa, z, p, cons })
+    }
+
+    /// 状态向量里哪几个是电感电流（其余是节点电压的组合和电源）
+    pub fn inductor_states(&self) -> impl Iterator<Item = usize> + '_ {
+        let nn = self.nodes.len() - 1; // 不含地
+        self.d_idx.iter().enumerate().filter(move |(_, &d)| d >= nn).map(|(k, _)| k)
     }
 
     pub fn describe_bits(&self, bits: u64) -> String {

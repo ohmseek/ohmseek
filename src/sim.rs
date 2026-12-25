@@ -67,6 +67,8 @@ pub fn from_ticks(k: i64) -> f64 {
 
 pub struct ModeEntry {
     pub sys: ModeSys,
+    /// 有节点悬空，断开的开关带着漏电 G_FLOAT 算的
+    floating: bool,
     /// 这个开关组合的子步上限（刻度）：min(hmax, osc_step)，hot 缓存的就是这一步
     step: i64,
     hot: FastMap<i64, DMat>,
@@ -264,6 +266,11 @@ const ZTOL: f64 = 1e-12; // 过零：|值| 小于它算 0
 /// 每条约束行再按自己的量级 Σ|c_ij·x_j| 取相对门槛 YIELD_REL（大电流电路里漂移跟着放大），取两者大的。
 const YIELD_RESID: f64 = 1e-6;
 const YIELD_REL: f64 = 1e-7;
+/// 找换流去向时，断开的开关当成这么大的漏电导（S）：没有去处的电感电流在上面压出极高的电压，
+/// 该导通的二极管就显出来了，一次要开几只也能找到
+const G_SEARCH: f64 = 1e-9;
+/// 有节点完全悬空（方程奇异）的开关组合，断开的开关都带这么大的漏电导（S，1 MΩ），悬空节点的电压由漏电决定
+const G_FLOAT: f64 = 1e-6;
 
 /// 子步里最快的欠阻尼模态最多转过这么多弧度。事件检测只看子步两端（值 + 导数做三次 Hermite），
 /// 子步跨过好几个振荡周期时判据可以出界又回来：终点在界外时按位二分找到的不一定是第一个根，
@@ -464,7 +471,11 @@ impl<'c> Sim<'c> {
 
     fn ensure(&mut self, bits: u64) -> Result<(), String> {
         if !self.modes.contains_key(&bits) {
-            let sys = self.c.mode(bits)?;
+            // 节点悬空（例：四开关 Buck-Boost 四只管子全关，电感两头都没有接到任何地方）：带上漏电再算
+            let (sys, floating) = match self.c.mode(bits) {
+                Ok(s) => (s, false),
+                Err(e) => (self.c.mode_leak(bits, G_FLOAT).map_err(|_| e)?, true),
+            };
             let osc = osc_step(&sys.a);
             if osc < MIN_OSC {
                 // 不停下的话每步只走一两个刻度，看起来像挂住
@@ -474,7 +485,7 @@ impl<'c> Sim<'c> {
             if self.trace && step < self.hmax_t {
                 eprintln!("{}", tr!("[mode] [{}] 欠阻尼振荡限步 {:.3e} s（hmax {:.3e} s）", "[mode] [{}] step limited to {:.3e} s by an underdamped oscillation (hmax {:.3e} s)", self.c.describe_bits(bits), from_ticks(step), self.hmax));
             }
-            self.modes.insert(bits, ModeEntry { sys, step, hot: FastMap::default(), pow: vec![None; LEVELS] });
+            self.modes.insert(bits, ModeEntry { sys, floating, step, hot: FastMap::default(), pow: vec![None; LEVELS] });
         }
         Ok(())
     }
@@ -643,6 +654,66 @@ impl<'c> Sim<'c> {
         }
     }
 
+    /// 开关 sw 两端的电压
+    fn across(z: &DMat, sw: &crate::circuit::Switch, x: &[f64]) -> f64 {
+        let v = |n: usize| if n == 0 { 0.0 } else { z.row_dot(n - 1, x) };
+        v(sw.a) - v(sw.b)
+    }
+
+    /// 电感电流都当 0 时，各开关两端电压的最大值（V，不小于 1）：电路里本来的电压量级
+    fn quiet_volts(&self, z: &DMat, x: &[f64]) -> f64 {
+        let mut xv = x.to_vec();
+        for k in self.c.inductor_states() {
+            xv[k] = 0.0;
+        }
+        self.c.switches.iter().map(|sw| Self::across(z, sw, &xv).abs()).fold(1.0, f64::max)
+    }
+
+    /// 悬空节点的开关组合定下来以后，如果电感电流只能从断开的开关漏电走（电压远高于电路里本来的），
+    /// 就是没有续流通路：几个 L/R 以后电流就没了，按那时的状态记一次
+    fn note_leaked(&mut self, bits: u64) {
+        let z = &self.sys(bits).z;
+        let v = self.c.switches.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 0).map(|(_, sw)| Self::across(z, sw, &self.s.x).abs()).fold(0.0, f64::max);
+        if v <= 100.0 * self.quiet_volts(z, &self.s.x) {
+            return;
+        }
+        let l: f64 = self.c.elems.iter().filter(|e| e.kind == 'L').map(|e| e.v).sum();
+        let x = self.s.x.clone();
+        let xp = self.advance(bits, to_ticks(20.0 * l * G_FLOAT).max(1), &x);
+        self.note_forced(bits, &xp);
+    }
+
+    /// 电感电流没有去处时，找该导通的一组二极管。断开的开关都带一点漏电，漏电上压出的电压远高于电路里本来的电压、
+    /// 而且正偏的二极管就是要导通的：从最高的开始一只一只开，开错的（电流倒流）再关掉，直到自洽。
+    /// 找不到就返回 None（真的没有通路，由调用的地方按强制换流处理）。
+    fn find_commutation(&mut self, bits: u64, x: &[f64]) -> Option<u64> {
+        let c = self.c;
+        let vmax = self.quiet_volts(&c.mode_leak(bits, G_SEARCH).ok()?.z, x);
+        let mut nb = bits;
+        let mut seen = vec![nb];
+        for _ in 0..4 * c.switches.len() + 8 {
+            let sys = c.mode_leak(nb, G_SEARCH).ok()?;
+            // 电容硬并联的约束和换流无关：先投影掉再看电压
+            let xp = match &sys.cons {
+                Some((_, p)) => p.matvec(x),
+                None => x.to_vec(),
+            };
+            let diodes = || c.switches.iter().enumerate().filter(|(i, sw)| matches!(sw.ctl, Ctl::Diode) && !self.inhibited(*i));
+            let most = |it: &mut dyn Iterator<Item = (usize, f64)>| it.fold(None, |m: Option<(usize, f64)>, v| if m.map_or(true, |m| v.1 > m.1) { Some(v) } else { m });
+            let open = most(&mut diodes().filter(|(i, _)| nb >> i & 1 == 0).map(|(i, sw)| (i, Self::across(&sys.z, sw, &xp) - sw.vf)).filter(|v| v.1 > 100.0 * vmax));
+            let shut = || most(&mut diodes().filter(|(i, _)| nb >> i & 1 == 1).map(|(i, sw)| (i, -sys.z.row_dot(sw.br, &xp))).filter(|v| v.1 > self.yield_resid));
+            match open.or_else(shut) {
+                Some((i, _)) => nb ^= 1 << i,
+                None => break,
+            }
+            if seen.contains(&nb) {
+                return None;
+            }
+            seen.push(nb);
+        }
+        (nb != bits && self.ensure(nb).is_ok()).then_some(nb)
+    }
+
     /// 二极管状态与当前 x 自洽：一次翻一个违反最严重的，直到没有违反
     fn settle(&mut self) -> Result<(), String> {
         self.check_finite()?;
@@ -682,6 +753,8 @@ impl<'c> Sim<'c> {
                             }
                         }
                     }
+                    // 一只不够：几只要同时开（四开关 Buck-Boost、三相桥），或互不相连的电路同时换流
+                    let fixed = fixed.or_else(|| self.find_commutation(bits, &x));
                     if let Some(nb) = fixed {
                         if self.trace {
                             eprintln!("{}", tr!("[settle] t={:.6e} 约束残差 {resid:.3e}，开通让路 → [{}]", "[settle] t={:.6e} constraint residual {resid:.3e}, turned on to give way -> [{}]", self.s.t, c.describe_bits(nb)));
@@ -727,7 +800,12 @@ impl<'c> Sim<'c> {
                     }
                     self.s.bits ^= 1 << i
                 }
-                None => return Ok(()),
+                None => {
+                    if self.modes[&bits].floating {
+                        self.note_leaked(bits);
+                    }
+                    return Ok(());
+                }
             }
         }
         Err(tr!("t={:.9e}：二极管状态来回翻转，找不到自洽的开关组合", "t={:.9e}: diode states keep toggling; no consistent switch state was found", self.s.t))
@@ -1200,6 +1278,56 @@ mod tests {
         // 0.4 s 内刻度 × TICK 精确往返
         let k = to_ticks(0.4);
         assert_eq!(to_ticks(from_ticks(k)), k);
+    }
+
+    /// 几只二极管要同时开通才能续流、节点上又没有电容：以前把电感电流切断，或者报方程奇异。
+    /// 两份互不相连的电路要和单独一份逐点一样；四开关 Buck-Boost 和同参数反极性的那份只差极性和压降
+    #[test]
+    fn several_diodes_commutate_together() {
+        let one = |n: usize| format!("V Vdc{n} vin{n} 0 10\nS T{n} vin{n} sw{n} gate=G ron=1m\nD D{n} vo{n} sw{n} vf=0 ron=1m\nL L{n} sw{n} 0 200u\nR R{n} vo{n} 0 3\nC C{n} vo{n} 0 400u\n");
+        let g = "GATE G period=200u on=0 off=60u\n.period 200u\n";
+        let run = |net: &str, probe: &str| {
+            let c = Circuit::parse(net).unwrap();
+            let mut s = Sim::new(&c, 5e-7).unwrap();
+            let k = c.probe_index(probe).unwrap();
+            let v: Vec<f64> = (1..=100).map(|i| { s.run_until(1e-4 * i as f64).unwrap(); s.probe_val(k) }).collect();
+            assert_eq!(s.stats.inductor_cuts, 0, "{:?}", s.stats);
+            v
+        };
+        let single = run(&format!("{}{g}", one(1)), "v(vo1)");
+        assert!((single[99] + 4.305).abs() < 0.01, "{}", single[99]);
+        for n in [2, 4] {
+            let net = (1..=n).map(one).collect::<String>() + g;
+            for p in 1..=n {
+                for (a, b) in run(&net, &format!("v(vo{p})")).iter().zip(&single) {
+                    assert!((a - b).abs() < 1e-7, "{a} {b}");
+                }
+            }
+        }
+        // 四开关：两只管子、两只二极管都在电感回路里，电阻翻倍，别的一样
+        let four = |ron: &str, vf: &str| format!("V V1 in 0 10\nS T2 in a gate=G ron={ron}\nD D2 0 a vf={vf} ron={ron}\nL L2 a b 200u\nD D3 b vo vf={vf} ron={ron}\nS T3 b 0 gate=G ron={ron}\nR R2 vo 0 3\nC C2 vo 0 400u\n{g}");
+        for (a, b) in run(&four("0.5m", "0"), "v(vo)").iter().zip(&single) {
+            assert!((a + b).abs() < 2e-3, "{a} {b}");
+        }
+        let v = run(&four("1m", "0.5"), "v(vo)");
+        assert!(v[99] > 3.0 && v[99] < 4.3, "{}", v[99]);
+        // 负载轻到电流断续：四只全关时电感两头悬空，也要算得下去。能量守恒定输出：½·L·Ipk² / T = Vo² / R
+        let net = four("0.1m", "0").replace("vo 0 3", "vo 0 100");
+        let c = Circuit::parse(&net).unwrap();
+        let mut s = Sim::new(&c, 5e-7).unwrap();
+        s.pss(200e-6, 20, 1e-9).unwrap();
+        let vo = s.probe_val(c.probe_index("v(vo)").unwrap());
+        let want = (0.5 * 200e-6 * 3.0f64.powi(2) / 200e-6 * 100.0).sqrt();
+        assert!((vo / want - 1.0).abs() < 5e-3, "{vo} {want}");
+        assert_eq!(s.stats.inductor_cuts, 0, "{:?}", s.stats);
+        // 真的没有通路（去掉一只二极管）：电感两头悬空，要报出来，丢的储能是 ½·L·i²
+        let net = "V V1 in 0 10\nS T2 in a gate=G ron=1m\nL L2 a b 200u\nS T3 b 0 gate=G ron=1m\nR Rv in 0 1k\nGATE G period=200u on=0 off=60u\n";
+        let c = Circuit::parse(net).unwrap();
+        let mut s = Sim::new(&c, 5e-7).unwrap();
+        s.run_until(150e-6).unwrap();
+        assert_eq!(s.stats.inductor_cuts, 1, "{:?}", s.stats);
+        let e = 0.5 * 200e-6 * 3.0f64.powi(2);
+        assert!((s.stats.inductor_cut_j / e - 1.0).abs() < 2e-3, "{} {e}", s.stats.inductor_cut_j);
     }
 
     /// 比较器：LC 振荡只在峰顶附近几个毫弧度越过门槛，子步有 1 rad 也不能漏，时刻和解析解一致；
