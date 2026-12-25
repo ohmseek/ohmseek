@@ -4,15 +4,15 @@ at Vb 4 7 -h
 at Vc 4 12 -h
 wire 0 2,2 0,2 0,12 2,12
 wire 0 0,7 2,7
-at Sau 11 18 v
-at Sbu 16 18 v
-at Scu 21 18 v
-at Sav 27 18 v
-at Sbv 32 18 v
-at Scv 37 18 v
-at Saw 43 18 v
-at Sbw 48 18 v
-at Scw 53 18 v
+at Sau 11 18 v gated
+at Sbu 16 18 v gated
+at Scu 21 18 v gated
+at Sav 27 18 v gated
+at Sbv 32 18 v gated
+at Scv 37 18 v gated
+at Saw 43 18 v gated
+at Sbw 48 18 v gated
+at Scw 53 18 v gated
 at Lu 16 26 v
 at Ru 16 32 v
 at Lv 32 26 v
