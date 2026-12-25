@@ -470,12 +470,12 @@ const SYM = { // 竖放、第 1 脚在上，中心为原点，脚在 y = ±2
   R: ["M0,-2V-1.1M0,1.1V2M-.45,-1.1H.45V1.1H-.45Z"],
   C: ["M0,-2V-.3M0,.3V2M-.9,-.3H.9M-.9,.3H.9"],
   L: ["M0,-2V-1.4H.2A.35,.35 0 0 1 .2,-.7H0H.2A.35,.35 0 0 1 .2,0H0H.2A.35,.35 0 0 1 .2,.7H0H.2A.35,.35 0 0 1 .2,1.4H0V2"],
-  V: ["M0,-2V-1M0,1V2M-1,0A1,1 0 1 0 1,0A1,1 0 1 0 -1,0M-.25,-.5H.25M0,-.75V-.25M-.25,.5H.25"],
-  VA: ["M0,-2V-1M0,1V2M-1,0A1,1 0 1 0 1,0A1,1 0 1 0 -1,0M-.5,0Q-.25,-.6 0,0T.5,0"],
+  V: ["M0,-2V-1M0,1V2M-1,0A1,1 0 1 0 1,0A1,1 0 1 0 -1,0"],
   D: ["M0,-2V-.6M0,.6V2M-.6,.6H.6", "M-.6,-.6H.6L0,.6Z"],
   S: ["M0,-2V-1M0,1V2M0,1L-.8,-.9"],
-  E: ["M0,-2V-1.2M0,1.2V2M0,-1.2L1.2,0L0,1.2L-1.2,0ZM-.25,-.5H.25M0,-.75V-.25M-.25,.5H.25"],
+  E: ["M0,-2V-1.2M0,1.2V2M0,-1.2L1.2,0L0,1.2L-1.2,0Z"],
   G: ["M0,-2V-1.2M0,1.2V2M0,-1.2L1.2,0L0,1.2L-1.2,0ZM0,-.7V.2", "M-.3,.1H.3L0,.7Z"],
+  SG: ["M0,-2V-.7H-.7M0,2V.7H-.7M-.7,-1V1M-1,-.9V.9M-1,.7H-1.7"],
   T: ["M0,-2V-.6M0,.6V2M-.6,.6H.6M.1,.6L1,1.3", "M-.6,-.6H.6L0,.6Z"],
 };
 function buildCircuit(d) {
@@ -490,7 +490,8 @@ function buildCircuit(d) {
   }
   for (const [x, y] of d.dots) el("circle", { cx: x, cy: y, r: .22, class: "f" }, svg);
   for (const p of d.parts) {
-    const g0 = el("g", { class: "part" }, svg), rot = { v: 0, "-v": 180, h: -90, "-h": 90 }[p.o], flat = p.o.endsWith("h"), g1 = el("g", { transform: `translate(${p.x},${p.y}) rotate(${rot})` }, g0), P = { p, g0 };
+    const g0 = el("g", { class: "part" }, svg), rot = { v: 0, "-v": 180, h: -90, "-h": 90 }[p.o], flat = p.o.endsWith("h"), op = p.s === "opamp", tr = op ? { h: "", "-h": "scale(-1,1)", v: "rotate(90)", "-v": "rotate(-90)" }[p.o] : `rotate(${rot})` + (p.m ? " scale(-1,1)" : ""), g1 = el("g", { transform: `translate(${p.x},${p.y}) ${tr}` }, g0), P = { p, g0 };
+    const sign = ([x, y], c) => el("path", { class: "s", d: `M${p.x + x - .22},${p.y + y}h.44` + (c === "+" ? "m-.22,-.22v.44" : "") }, g0);
     see(p.x - 2.5, p.y - 2); see(p.x + 5, p.y + 2);
     let tx = 1.3, ty, val = p.v.replace(/u/g, "µ").replace(/(\d)meg/gi, "$1M");
     if (p.k === "M") { // 沟道、体二极管分开着色
@@ -500,15 +501,24 @@ function buildCircuit(d) {
       el("path", { class: "s", d: "M0,-1.2V-.7H-.7M0,1.2V0H-.7M0,.7H-.7M-.7,-1V-.4M-.7,-.3V.3M-.7,.4V1M-1,-.9V.9M-1,.7H-1.7" }, P.ch); el("path", { class: "f", d: "M-.68,0L-.25,-.22V.22Z" }, P.ch);
     } else if (p.k === "K") {
       const n = p.p.length / 2 - 1, top = -(5 * n - 2) / 2, coil = (x, a, b, f) => { const h = (b - a) / 4; let q = `M${x},${a}`; for (let i = 1; i < 5; i++) q += `A${h / 2},${h / 2} 0 0 ${f} ${x},${a + i * h}`; return q; };
-      el("path", { class: "s", d: "M-2,-2H-.9M-2,2H-.9" + coil(-.9, -2, 2, 1) }, g1); el("circle", { class: "f", cx: -1.4, cy: -1.5, r: .16 }, g1);
-      for (let i = 0; i < n; i++) { const a = top + 5 * i; el("path", { class: "s", d: `M2,${a}H.9M2,${a + 3}H.9` + coil(.9, a, a + 3, 0) }, g1); el("circle", { class: "f", cx: 1.4, cy: a + .5, r: .16 }, g1); see(p.x, p.y + a); see(p.x, p.y + a + 3); }
+      const up = i => (p.f || []).includes(i) ? -1 : 1; // 翻过来的绕组，同名端在下
+      el("path", { class: "s", d: "M-2,-2H-.9M-2,2H-.9" + coil(-.9, -2, 2, 1) }, g1); el("circle", { class: "f", cx: -1.4, cy: -1.5 * up(0), r: .16 }, g1);
+      for (let i = 0; i < n; i++) { const a = top + 5 * i; el("path", { class: "s", d: `M2,${a}H.9M2,${a + 3}H.9` + coil(.9, a, a + 3, 0) }, g1); el("circle", { class: "f", cx: 1.4, cy: a + 1.5 - up(i + 1), r: .16 }, g1); see(p.x, p.y + a); see(p.x, p.y + a + 3); }
       const e = Math.max(2, -top); el("path", { class: "s", d: `M-.13,${-e}V${e}M.13,${-e}V${e}` }, g1); tx = -1.2; ty = -e - 1.5; see(p.x, p.y - e - 2.4);
+    } else if (op) {
+      el("path", { class: "s", d: "M-2,-1H-1.3M-2,1H-1.3M1.5,0H2M-1.3,-1.8L1.5,0L-1.3,1.8Z" }, g1); tx = 2.1;
+      const s = p.f ? -1 : 1, at = { h: (x, y) => [x, y], "-h": (x, y) => [-x, y], v: (x, y) => [-y, x], "-v": (x, y) => [y, -x] }[p.o];
+      sign(at(-.85, -.9 * s), "-"); sign(at(-.85, .9 * s), "+");
     } else {
-      const y = SYM[p.k === "V" && p.v[0] === "~" ? "VA" : p.k]; el("path", { class: "s", d: y[0] }, g1); if (y[1]) el("path", { class: "f", d: y[1] }, g1);
+      const y = SYM[p.s === "gated" ? "SG" : p.k];
+      if (p.s === "gated") tx = 1;
+      if (p.k === "V" && p.v[0] === "~") el("path", { class: "s", d: `M${p.x - .5},${p.y}q.25,-.6 .5,0t.5,0` }, g0); // 电源里的符号总是正着
+      else if (p.k === "V" || p.k === "E") { const [a, b] = { v: [0, -.5], "-v": [0, .5], h: [-.5, 0], "-h": [.5, 0] }[p.o]; sign([a, b], "+"); sign([-a, -b], "-"); }
+      el("path", { class: "s", d: y[0] }, g1); if (y[1]) el("path", { class: "f", d: y[1] }, g1);
       val = val.replace("~", "") + ({ R: "Ω", L: "H", C: "F" }[p.k] || "");
     }
     el("rect", { x: -1.7, y: -2, width: 3.4, height: 4, fill: "transparent" }, g1);
-    const fm = flat && p.k === "M"; // 横放的管子上下都比别的元件高（体二极管一侧、门极引线一侧），文字再让开一些
+    const fm = flat && ("MEGV".includes(p.k) || p.s === "gated"); // 横放的管子上下都比别的元件高（体二极管一侧、门极引线一侧），文字再让开一些
     const lx = flat ? p.x : p.x + tx, ly = ty !== undefined ? p.y + ty : fm ? p.y - 2.9 : flat ? p.y - 2 : p.y - .4, a = flat ? "middle" : "start";
     if (fm) { see(p.x, p.y - 3.4); see(p.x, p.y + 2.7); }
     el("text", { x: lx, y: ly, "text-anchor": a, class: "name" }, g0).textContent = p.n;
