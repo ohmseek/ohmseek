@@ -1,6 +1,6 @@
 [package]
 name = "ohmseek"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Fast piecewise-exact simulator for power electronics: text netlist in, waveforms out"
