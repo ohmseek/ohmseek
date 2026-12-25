@@ -1,30 +1,24 @@
 # 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
-at Vin 2 8 v
-at Lm 7 8 v
-at T 14 8 v
-at Q1 12 18 v
-at C1 18 14 h
-at Ls 20 9.5 h
-at D1 24 18 v
-at Co 30 13 v
-at RL 35 13 v
-wire vin 2,4 12,4
-wire vin 2,6 2,4
-wire vin 7,6 7,4
-wire vin 12,6 12,4
-wire sw 7,14 16,14
-wire sw 7,10 7,14
-wire sw 12,10 12,14
-wire sw 12,16 12,14
-wire 0 2,22 35,22
-wire 0 2,10 2,22
-wire 0 12,20 12,22
-wire 0 24,20 24,22
-wire 0 30,15 30,22
-wire 0 35,15 35,22
-wire e 16,9.5 18,9.5
-wire d 22,9.5 24,9.5 24,14
-wire d 20,14 24,14
-wire d 24,14 24,16
-wire vo 16,6.5 35,6.5 35,11
-wire vo 30,6.5 30,11
+at Vin 2 11 v
+at T 18 6 h coupled=20 flip=2
+at Lm 8 9.5 h
+at Q1 12 13 v
+at C1 15 6 h
+at D1 18.5 13 v
+at Ls 22 6 -h
+at Co 32 11 v
+at RL 37 11 v
+wire vin 2,9 2,6 6,6
+wire vin 5,6 5,9.5 6,9.5
+wire sw 10,6 13,6
+wire sw 10,9.5 11,9.5 11,6
+wire sw 12,6 12,11
+wire d 17,6 20,6
+wire d 18.5,6 18.5,11
+wire e 24,6 26,6
+wire vo 30,6 37,6 37,9
+wire vo 32,6 32,9
+wire 0 2,13 2,18 37,18 37,13
+wire 0 12,15 12,18
+wire 0 18.5,15 18.5,18
+wire 0 32,13 32,18

@@ -17,6 +17,9 @@
 //!
 //! ```text
 //! at T 8 4 v flip=2,3 mirror   变压器：第 2、3 绕组上下翻（同名端在下；1 = 原边）；mirror = 原边在右
+//! at T 8 4 v left=3          第 3 绕组和原边画在同一侧，排在原边下面（隔 2 格），如正激的去磁绕组；可以和 flip 合用
+//! at T 8 4 h coupled=12      两个绕组画成两只横放的耦合电感，中心相距 12 格，(8,4) 在正中；原边在左，各自第 1 脚在左（flip 对调），
+//!                              上方用虚线连起来表示同一磁芯
 //! at U1 8 4 h opamp            受控电压源画成运放：表达式要是 增益*v(正,负) 这样的一项，负端接地。
 //!                              朝向是信号方向：h 输出在右，-h 在左，v 在下，-v 在上。输出脚离中心 2 格；
 //!                              两个输入脚在另一头 2 格处、相距 2 格，h、-h 时反相端在上，再写 flip 就对调
@@ -59,13 +62,17 @@ struct Place {
     /// 上下翻的绕组（0 = 原边）；运放：非空 = 两个输入对调
     flip: Vec<usize>,
     mirror: bool,
+    /// 和原边画在同一侧的副边绕组
+    left: Vec<usize>,
+    /// 画成两只横放的耦合电感：中心距，0 = 不是
+    gap: f64,
     /// 画法：`opamp`、`gated` 或空
     style: &'static str,
 }
 
 impl Place {
     fn new(at: Pt, dir: &str) -> Place {
-        Place { at, dir: dir.into(), flip: vec![], mirror: false, style: "" }
+        Place { at, dir: dir.into(), flip: vec![], mirror: false, left: vec![], gap: 0.0, style: "" }
     }
 }
 
@@ -115,13 +122,21 @@ fn pins(p: &Part, w: &Place) -> Vec<Pt> {
             .to_vec();
     }
     if p.kind == 'K' {
-        let mut v = vec![(-2.0, -2.0), (-2.0, 2.0)];
-        let n = p.nodes.len() / 2 - 1;
-        let top = -(5.0 * n as f64 - 2.0) / 2.0;
-        for k in 0..n {
-            let y = top + 5.0 * k as f64;
-            v.extend([(2.0, y), (2.0, y + 3.0)]);
-        }
+        let mut v = if w.gap > 0.0 {
+            let c = w.gap / 2.0;
+            vec![(-c - 2.0, 0.0), (-c + 2.0, 0.0), (c - 2.0, 0.0), (c + 2.0, 0.0)]
+        } else {
+            let n = p.nodes.len() / 2 - 1;
+            // 原边一侧从原边下面往下排，另一侧上下居中
+            let (mut l, mut r) = (4.0, -(5.0 * (n - w.left.len()) as f64 - 2.0) / 2.0);
+            let mut v = vec![(-2.0, -2.0), (-2.0, 2.0)];
+            for k in 1..=n {
+                let (x, y) = if w.left.contains(&k) { (-2.0, &mut l) } else { (2.0, &mut r) };
+                v.extend([(x, *y), (x, *y + 3.0)]);
+                *y += 5.0;
+            }
+            v
+        };
         for &k in &w.flip {
             v.swap(2 * k, 2 * k + 1);
         }
@@ -176,6 +191,17 @@ pub fn drawing(c: &Circuit, text: Option<&str>) -> Result<String, String> {
                                 w.flip.push(k.ok_or_else(|| err(&tr!("flip= 要写绕组号（1 = 原边），逗号隔开", "flip= takes winding numbers (1 = primary) separated by commas")))? - 1);
                             }
                         }
+                        ('K', s) if s.starts_with("left=") => {
+                            for k in s[5..].split(',') {
+                                let k = k.parse::<usize>().ok().filter(|&k| k >= 2 && 2 * k <= p.nodes.len() && !w.left.contains(&(k - 1)));
+                                w.left.push(k.ok_or_else(|| err(&tr!("left= 要写副边绕组号（从 2 起），逗号隔开", "left= takes secondary winding numbers (from 2) separated by commas")))? - 1);
+                            }
+                        }
+                        ('K', s) if s.starts_with("coupled=") => {
+                            w.gap = s[8..].parse::<f64>().ok().filter(|&g| g >= 4.0 && g.is_finite() && o == "h" && p.nodes.len() == 4).ok_or_else(|| {
+                                err(&tr!("coupled= 要写两个绕组的中心距（不小于 4 格），只用于两个绕组、朝向 h", "coupled= takes the distance between the two winding centres (at least 4); two windings and orientation h only"))
+                            })?;
+                        }
                         ('E', "opamp") => {
                             if opamp_inputs(&p.text).is_none() || p.nodes[1] != "0" {
                                 return Err(err(&tr!("画成运放要求负端接地、表达式是 增益*v(正,负) 这样的一项", "opamp needs the negative end grounded and an expression with a single term such as GAIN*v(p,n)")));
@@ -184,8 +210,11 @@ pub fn drawing(c: &Circuit, text: Option<&str>) -> Result<String, String> {
                         }
                         ('E', "flip") => w.flip.push(0),
                         ('S', "gated") => w.style = "gated",
-                        _ => return Err(err(&tr!("{} 不能用画法 {s}（K：flip=绕组号 mirror；E：opamp flip；S：gated）", "{} cannot take {s} (K: flip=WINDINGS mirror; E: opamp flip; S: gated)", p.name))),
+                        _ => return Err(err(&tr!("{} 不能用画法 {s}（K：flip=绕组号 left=绕组号 coupled=中心距 mirror；E：opamp flip；S：gated）", "{} cannot take {s} (K: flip=WINDINGS left=WINDINGS coupled=DISTANCE mirror; E: opamp flip; S: gated)", p.name))),
                     }
+                }
+                if w.gap > 0.0 && !w.left.is_empty() {
+                    return Err(err(&tr!("left= 和 coupled= 不能一起用", "left= and coupled= cannot be combined")));
                 }
                 if at.insert(t[1].into(), w).is_some() {
                     return Err(err(&tr!("同一个元件写了两次", "the same element is placed twice")));
@@ -341,6 +370,12 @@ pub fn drawing(c: &Circuit, text: Option<&str>) -> Result<String, String> {
             if !w.flip.is_empty() {
                 more += &format!(",\"f\":{:?}", w.flip);
             }
+            if !w.left.is_empty() {
+                more += &format!(",\"l\":{:?}", w.left);
+            }
+            if w.gap > 0.0 {
+                more += &format!(",\"c\":{}", w.gap);
+            }
             if w.mirror {
                 more += ",\"m\":1";
             }
@@ -387,17 +422,23 @@ mod tests {
     /// 自带例子的布局必须和网表完全对上：没有提示，除了地以外不靠节点名连接
     #[test]
     fn shipped_layouts_match_netlists() {
-        for (net, lay) in [
-            (include_str!("../examples/buck_sync.cir"), include_str!("../examples/buck_sync.layout")),
-            (include_str!("../examples/llc_400v12v.cir"), include_str!("../examples/llc_400v12v.layout")),
-            (include_str!("../examples/totem_pfc.cir"), include_str!("../examples/totem_pfc.layout")),
-        ] {
-            let c = Circuit::parse(net).unwrap();
-            let j = drawing(&c, Some(lay)).unwrap();
-            assert!(j.ends_with("\"warn\":[]}"), "{j}");
-            let labels = j.split("\"labels\":[").nth(1).unwrap().split("],\"dots\"").next().unwrap();
-            assert!(labels.split("],").all(|l| l.starts_with("[\"0\"")), "有节点没连上：{labels}");
+        fn walk(dir: &std::path::Path, n: &mut usize) {
+            for f in std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()) {
+                if f.is_dir() {
+                    walk(&f, n);
+                } else if f.extension().is_some_and(|e| e == "layout") {
+                    let c = Circuit::parse(&std::fs::read_to_string(f.with_extension("cir")).unwrap()).unwrap();
+                    let j = drawing(&c, Some(&std::fs::read_to_string(&f).unwrap())).unwrap();
+                    assert!(j.ends_with("\"warn\":[]}"), "{}：{j}", f.display());
+                    let labels = j.split("\"labels\":[").nth(1).unwrap().split("],\"dots\"").next().unwrap();
+                    assert!(labels.split("],").all(|l| l.is_empty() || l.starts_with("[\"0\"")), "{} 有节点没连上：{labels}", f.display());
+                    *n += 1;
+                }
+            }
         }
+        let mut n = 0;
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples"), &mut n);
+        assert!(n >= 44, "只找到 {n} 份布局");
     }
 
     const NET: &str = "V V1 a 0 10\nR R1 a b 1k\nC C1 b 0 1u\n";
@@ -436,6 +477,19 @@ mod tests {
         assert_eq!(pins(t, &w), [(-2.0, -2.0), (-2.0, 2.0), (2.0, -1.0), (2.0, -4.0), (2.0, 1.0), (2.0, 4.0)]);
         w.mirror = true;
         assert_eq!(pins(t, &w)[2], (-2.0, -1.0));
+        let mut w = Place::new((0.0, 0.0), "v");
+        w.left = vec![2]; // 第 3 绕组排在原边下面，剩下的一个副边居中
+        assert_eq!(pins(t, &w), [(-2.0, -2.0), (-2.0, 2.0), (2.0, -1.5), (2.0, 1.5), (-2.0, 4.0), (-2.0, 7.0)]);
+        let two = Circuit::parse("V V1 a 0 10
+K T 1:1 a 0 b 0
+R R1 b 0 1
+").unwrap();
+        let mut w = Place::new((0.0, 0.0), "h");
+        (w.gap, w.flip) = (12.0, vec![1]);
+        assert_eq!(pins(&two.parts[1], &w), [(-8.0, 0.0), (-4.0, 0.0), (8.0, 0.0), (4.0, 0.0)]);
+        for bad in ["at T 0 0 v coupled=12", "at T 0 0 h coupled=3", "at T 0 0 h coupled=12 left=2"] {
+            assert!(drawing(&two, Some(bad)).is_err(), "{bad}");
+        }
         let u = c.parts.iter().find(|p| p.name == "U1").unwrap();
         let mut w = Place::new((0.0, 0.0), "h");
         w.style = "opamp";
@@ -448,7 +502,7 @@ mod tests {
         assert_eq!(opamp_inputs("v(p)-v(n)"), None);
         let ok = drawing(&c, Some("at T 0 0 v flip=2 mirror\nat U1 9 0 h opamp flip\nat S1 20 0 v gated\n")).unwrap();
         assert!(ok.contains("\"f\":[1],\"m\":1") && ok.contains("\"s\":\"opamp\"") && ok.contains("\"s\":\"gated\""), "{ok}");
-        for bad in ["at T 0 0 v flip=4", "at R1 0 0 v opamp", "at S1 0 0 v flip", "at T 0 0 v flip=x"] {
+        for bad in ["at T 0 0 v flip=4", "at R1 0 0 v opamp", "at S1 0 0 v flip", "at T 0 0 v flip=x", "at T 0 0 v left=1", "at T 0 0 v left=4", "at T 0 0 h coupled=12"] {
             assert!(drawing(&c, Some(bad)).is_err(), "{bad}");
         }
     }

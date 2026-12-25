@@ -490,21 +490,27 @@ function buildCircuit(d) {
   }
   for (const [x, y] of d.dots) el("circle", { cx: x, cy: y, r: .22, class: "f" }, svg);
   for (const p of d.parts) {
-    const g0 = el("g", { class: "part" }, svg), rot = { v: 0, "-v": 180, h: -90, "-h": 90 }[p.o], flat = p.o.endsWith("h"), op = p.s === "opamp", tr = op ? { h: "", "-h": "scale(-1,1)", v: "rotate(90)", "-v": "rotate(-90)" }[p.o] : `rotate(${rot})` + (p.m ? " scale(-1,1)" : ""), g1 = el("g", { transform: `translate(${p.x},${p.y}) ${tr}` }, g0), P = { p, g0 };
+    const g0 = el("g", { class: "part" }, svg), rot = { v: 0, "-v": 180, h: -90, "-h": 90 }[p.o], flat = p.o.endsWith("h"), op = p.s === "opamp", tr = op ? { h: "", "-h": "scale(-1,1)", v: "rotate(90)", "-v": "rotate(-90)" }[p.o] : `rotate(${p.c ? 0 : rot})` + (p.m || p.k === "L" && p.o === "-h" ? " scale(-1,1)" : ""), g1 = el("g", { transform: `translate(${p.x},${p.y}) ${tr}` }, g0), P = { p, g0 };
     const sign = ([x, y], c) => el("path", { class: "s", d: `M${p.x + x - .22},${p.y + y}h.44` + (c === "+" ? "m-.22,-.22v.44" : "") }, g0);
     see(p.x - 2.5, p.y - 2); see(p.x + 5, p.y + 2);
-    let tx = 1.3, ty, val = p.v.replace(/u/g, "µ").replace(/(\d)meg/gi, "$1M");
+    let tx = 1.3, ty, val = p.v.replace(/(\d)u/g, "$1µ").replace(/(\d)meg/gi, "$1M");
     if (p.k === "M") { // 沟道、体二极管分开着色
       P.ld = el("g", {}, g1); P.d = el("g", {}, g1); P.ch = el("g", {}, g1); tx = 2.1;
       el("path", { class: "s", d: "M0,-2V-1.2M0,1.2V2" }, P.ld);
       el("path", { class: "s", d: "M0,-1.2H1.1V-.35M0,1.2H1.1V.4M.7,-.35H1.5" }, P.d); el("path", { class: "f", d: "M.7,.4H1.5L1.1,-.35Z" }, P.d);
       el("path", { class: "s", d: "M0,-1.2V-.7H-.7M0,1.2V0H-.7M0,.7H-.7M-.7,-1V-.4M-.7,-.3V.3M-.7,.4V1M-1,-.9V.9M-1,.7H-1.7" }, P.ch); el("path", { class: "f", d: "M-.68,0L-.25,-.22V.22Z" }, P.ch);
+    } else if (p.k === "K" && p.c) { // 两只横放的耦合电感，虚线 = 同一磁芯
+      [-p.c / 2, p.c / 2].forEach((x, i) => {
+        el("path", { class: "s", d: SYM.L[0], transform: `translate(${x},0) rotate(-90)` }, g1); el("circle", { class: "f", cx: x + ((p.f || []).includes(i) ? 1.7 : -1.7), cy: -.55, r: .16 }, g1);
+        el("rect", { x: x - 2, y: -1.2, width: 4, height: 2.4, fill: "transparent" }, g1);
+      });
+      el("path", { class: "s", d: `M${-p.c / 2},-1.1V-3.4H${p.c / 2}V-1.1`, "stroke-dasharray": ".5,.35" }, g1); ty = -4.9; see(p.x - p.c / 2 - 2, p.y - 5.8); see(p.x + p.c / 2 + 2, p.y + 1);
     } else if (p.k === "K") {
-      const n = p.p.length / 2 - 1, top = -(5 * n - 2) / 2, coil = (x, a, b, f) => { const h = (b - a) / 4; let q = `M${x},${a}`; for (let i = 1; i < 5; i++) q += `A${h / 2},${h / 2} 0 0 ${f} ${x},${a + i * h}`; return q; };
+      const n = p.p.length / 2 - 1, L = p.l || [], top = -(5 * (n - L.length) - 2) / 2, coil = (x, a, b, f) => { const h = (b - a) / 4; let q = `M${x},${a}`; for (let i = 1; i < 5; i++) q += `A${h / 2},${h / 2} 0 0 ${f} ${x},${a + i * h}`; return q; };
       const up = i => (p.f || []).includes(i) ? -1 : 1; // 翻过来的绕组，同名端在下
       el("path", { class: "s", d: "M-2,-2H-.9M-2,2H-.9" + coil(-.9, -2, 2, 1) }, g1); el("circle", { class: "f", cx: -1.4, cy: -1.5 * up(0), r: .16 }, g1);
-      for (let i = 0; i < n; i++) { const a = top + 5 * i; el("path", { class: "s", d: `M2,${a}H.9M2,${a + 3}H.9` + coil(.9, a, a + 3, 0) }, g1); el("circle", { class: "f", cx: 1.4, cy: a + 1.5 - up(i + 1), r: .16 }, g1); see(p.x, p.y + a); see(p.x, p.y + a + 3); }
-      const e = Math.max(2, -top); el("path", { class: "s", d: `M-.13,${-e}V${e}M.13,${-e}V${e}` }, g1); tx = -1.2; ty = -e - 1.5; see(p.x, p.y - e - 2.4);
+      let l = 4, r = top; for (let i = 0; i < n; i++) { const k = L.includes(i + 1) ? -1 : 1, a = k < 0 ? l : r; if (k < 0) l += 5; else r += 5; el("path", { class: "s", d: `M${2 * k},${a}H${.9 * k}M${2 * k},${a + 3}H${.9 * k}` + coil(.9 * k, a, a + 3, k < 0 ? 1 : 0) }, g1); el("circle", { class: "f", cx: 1.4 * k, cy: a + 1.5 - up(i + 1), r: .16 }, g1); see(p.x, p.y + a); see(p.x, p.y + a + 3); }
+      const e = Math.max(2, -top); el("path", { class: "s", d: `M-.13,${-e}V${Math.max(e, l - 2)}M.13,${-e}V${Math.max(e, l - 2)}` }, g1); tx = -1.2; ty = -e - 1.5; see(p.x, p.y - e - 2.4);
     } else if (op) {
       el("path", { class: "s", d: "M-2,-1H-1.3M-2,1H-1.3M1.5,0H2M-1.3,-1.8L1.5,0L-1.3,1.8Z" }, g1); tx = 2.1;
       const s = p.f ? -1 : 1, at = { h: (x, y) => [x, y], "-h": (x, y) => [-x, y], v: (x, y) => [-y, x], "-v": (x, y) => [y, -x] }[p.o];
@@ -517,11 +523,12 @@ function buildCircuit(d) {
       el("path", { class: "s", d: y[0] }, g1); if (y[1]) el("path", { class: "f", d: y[1] }, g1);
       val = val.replace("~", "") + ({ R: "Ω", L: "H", C: "F" }[p.k] || "");
     }
-    el("rect", { x: -1.7, y: -2, width: 3.4, height: 4, fill: "transparent" }, g1);
+    if (!p.c) el("rect", { x: -1.7, y: -2, width: 3.4, height: 4, fill: "transparent" }, g1);
     const fm = flat && ("MEGV".includes(p.k) || p.s === "gated"); // 横放的管子上下都比别的元件高（体二极管一侧、门极引线一侧），文字再让开一些
     const lx = flat ? p.x : p.x + tx, ly = ty !== undefined ? p.y + ty : fm ? p.y - 2.9 : flat ? p.y - 2 : p.y - .4, a = flat ? "middle" : "start";
     if (fm) { see(p.x, p.y - 3.4); see(p.x, p.y + 2.7); }
     el("text", { x: lx, y: ly, "text-anchor": a, class: "name" }, g0).textContent = p.n;
+    see(flat ? lx - val.length * .22 : lx, ly); see(lx + val.length * (flat ? .22 : .44), ly); // 数值长也不出边
     if (val) el("text", { x: lx, y: ly + .9, class: "val", "text-anchor": a }, g0).textContent = val;
     P.i = el("text", { x: lx, y: fm ? p.y + 2.6 : flat ? p.y + 1.7 : ly + 1.8, class: "cur", "text-anchor": a }, g0);
     P.sig = p.k === "M" ? `i(${p.n}.ch)` : `i(${p.n})`; pick(g0, P.sig); PARTS.push(P);
@@ -541,6 +548,8 @@ function buildCircuit(d) {
   svg.addEventListener("dblclick", () => { vb = [...home]; set(); });
   warns = d.warn; $("circ").append($("warn")); $("circ").hidden = $("split").hidden = $("tog").hidden = false;
 }
+// 整段波形里的最大绝对值（当前读数远小于它就显示 0，免得把计算残差当电流）
+const peak = n => { const s = col(n); if (!s) return 0; if (s.pk === undefined) { s.pk = 0; for (const v of s.v) if (Math.abs(v) > s.pk) s.pk = Math.abs(v); } return s.pk; };
 // 当前时刻的导通状态、电流和列表读数
 function paint() {
   if (!T.length) return;
@@ -555,7 +564,7 @@ function paint() {
     const n = P.p.n; let v = at(P.sig);
     if (P.p.k === "M") { mark(P.ch, at(`s(${n}.ch)`)); mark(P.d, at(`s(${n}.d)`)); mark(P.ld, at(`s(${n}.ch)`) || at(`s(${n}.d)`) ? 1 : null); if (v !== null) v -= at(`i(${n}.d)`) || 0; }
     else if ("DST".includes(P.p.k)) mark(P.g0, at(`s(${n})`));
-    P.i.textContent = v === null ? "" : (Math.abs(v) < 5e-4 ? "0" : eng(v, 3)) + "A";
+    P.i.textContent = v === null ? "" : (Math.abs(v) < Math.max(5e-7, 1e-5 * peak(P.sig)) ? "0" : eng(v, 3)) + "A";
     const s = col(P.sig); P.g0.classList.toggle("sel", !!s && shown(s));
   }
   for (const n in NETS) { const s = col(`v(${n})`), v = n === "0" ? 0 : at(`v(${n})`); for (const w of NETS[n]) { w.t.textContent = n === "0" ? tx("gnd") : v === null ? n : `${n}: ${eng(v)}V`; w.e.classList.toggle("sel", !!s && shown(s)); } }
