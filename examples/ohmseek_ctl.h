@@ -70,7 +70,7 @@ OHMSEEK_EXPORT void ohmseek_ctl_init(void);
 #if OHMSEEK_CTL_FOR == 1
 OHMSEEK_EXPORT void ohmseek_ctl_step(const double *in, double *out);
 #else
-#define OHMSEEK_MAX_GATES 16
+#define OHMSEEK_MAX_GATES 128
 #define OHMSEEK_MAX_EXTRA 3
 
 /* 一个门极在一个 PWM 周期里从 on 导通到 off，按周期的比例写，0 到 1；on > off 表示跨过周期边界；

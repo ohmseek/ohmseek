@@ -19,7 +19,7 @@
 //! - 二极管导通 / 关断、`.watch` 量过零：子步末端变号就在精确解上求根；
 //! 每次开关状态变化后跑一致性检查（settle），直到所有二极管的状态和电压电流自洽。
 
-use crate::circuit::{Circuit, Ctl, ModeSys};
+use crate::circuit::{Bits, Circuit, Ctl, ModeSys};
 use crate::dmat::{eigvals, expm, solve, DMat};
 use std::collections::HashMap;
 
@@ -29,7 +29,7 @@ pub use checks::{t_max, ticks_checked, PssResult, MAX_TICKS};
 use checks::{pss_floor, PssMonitor, PssStep};
 pub use energy::EnergyReport;
 
-/// 开关组合（u64 位图）/ 刻度做键的哈希：乘一个奇常数就够散，比默认 SipHash 快一个量级
+/// 开关组合（位图）/ 刻度做键的哈希：乘一个奇常数就够散，比默认 SipHash 快一个量级
 /// （热路径上每个判据都要按开关组合查一次模式表）
 #[derive(Default, Clone, Copy)]
 pub struct BitsHasher(u64);
@@ -45,6 +45,9 @@ impl std::hash::Hasher for BitsHasher {
     }
     fn write_u64(&mut self, x: u64) {
         self.0 = (self.0 ^ x).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+    fn write_u128(&mut self, x: u128) {
+        self.write_u64(x as u64 ^ ((x >> 64) as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
     }
     fn write_i64(&mut self, x: i64) {
         self.write_u64(x as u64)
@@ -80,7 +83,7 @@ pub struct State {
     pub tk: i64,
     pub t: f64,
     pub x: Vec<f64>,
-    pub bits: u64,
+    pub bits: Bits,
     pub gate_on: Vec<bool>,
     pub next_edge: Vec<(i64, bool)>,
     /// 外部门极待执行的边沿（按刻度升序）
@@ -116,8 +119,8 @@ pub struct Row {
     pub t: f64,
     pub kind: u8,
     pub ev: i32,
-    pub bits: u64,
-    pub gates: u64,
+    pub bits: Bits,
+    pub gates: Bits,
     pub vals: Vec<f64>,
 }
 
@@ -205,7 +208,11 @@ impl GateTk {
 
 pub struct Sim<'c> {
     pub c: &'c Circuit,
-    modes: FastMap<u64, ModeEntry>,
+    modes: FastMap<Bits, ModeEntry>,
+    /// modes 里的矩阵大约多少字节；建过多少个（清空过的重建也算）
+    cached: usize,
+    built: usize,
+    cache_max: usize,
     gtk: Vec<GateTk>,
     pub s: State,
     pub hmax: f64,
@@ -221,7 +228,7 @@ pub struct Sim<'c> {
     pub trace: bool,
     post_h: i64,
     /// 上一子步终点的 (开关组合, x, 二极管判据值, 判据变化率)，下一子步起点直接用
-    dcache: Option<(u64, Vec<f64>, Vec<f64>, Vec<f64>)>,
+    dcache: Option<(Bits, Vec<f64>, Vec<f64>, Vec<f64>)>,
     /// 刚在电流过零处关断、又被 settle 翻回导通的二极管和时刻。插值到电流 = 0 的状态带着舍入误差 δi，
     /// 关断后节点只剩泄放电阻 R 时，δi·R（2e-12 A × 50 kΩ = 1e-7 V）能超过关断侧容差、看成正偏。
     /// 下一次再插值又回到同一个状态，原地打转；所以紧接着的那次关断不插值，让电流真的走到负值。
@@ -237,6 +244,10 @@ pub struct Sim<'c> {
     /// 能量对账（energy_start 打开，energy_stop 取结果）
     energy: Option<energy::Energy>,
 }
+
+/// 各开关组合的矩阵缓存超过这么多字节就清空重来。门极多、状态多的电路走过的组合可以有几万个，不清会把内存吃光；
+/// 重算出来的矩阵一样，不影响结果
+const CACHE_MAX: usize = 512 << 20;
 
 const POST_H0: f64 = 20e-12; // 事件后第一个记录子步
 
@@ -330,6 +341,11 @@ fn hermite_peak(g0: f64, m0: f64, g1: f64, m1: f64, thr: f64) -> Option<f64> {
     best
 }
 
+/// 一个矩阵占多少字节
+fn bytes(m: &DMat) -> usize {
+    m.r * m.c * std::mem::size_of::<f64>()
+}
+
 fn earlier(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     match (a, b) {
         (Some(x), Some(y)) => Some(x.min(y)),
@@ -350,6 +366,9 @@ impl<'c> Sim<'c> {
         let mut sim = Sim {
             c,
             modes: FastMap::default(),
+            cached: 0,
+            built: 0,
+            cache_max: CACHE_MAX,
             gtk,
             s: State { tk: 0, t: 0.0, x: c.x0.clone(), bits: 0, gate_on, next_edge, ext_q, edge_tk, last_sign: vec![1.0; c.watch.len()] },
             hmax,
@@ -375,7 +394,7 @@ impl<'c> Sim<'c> {
     }
 
     pub fn n_modes(&self) -> usize {
-        self.modes.len()
+        self.built
     }
 
     // ---- 外部控制接口（ctl.rs 的驱动循环用） ----
@@ -418,14 +437,14 @@ impl<'c> Sim<'c> {
     }
 
     /// 比较器判据：> 0 = 触发
-    fn cmp_val(&self, bits: u64, k: usize, x: &[f64], tk: i64) -> f64 {
+    fn cmp_val(&self, bits: Bits, k: usize, x: &[f64], tk: i64) -> f64 {
         let c = &self.cmps[k];
         let v = self.sys(bits).p.row_dot(c.probe, x) - c.level - c.slope * from_ticks(tk - self.s.edge_tk[c.gate]);
         if c.below { -v } else { v }
     }
 
     /// 比较器判据的变化率（d = A·x）
-    fn cmp_rate(&self, bits: u64, k: usize, d: &[f64]) -> f64 {
+    fn cmp_rate(&self, bits: Bits, k: usize, d: &[f64]) -> f64 {
         let c = &self.cmps[k];
         let v = self.sys(bits).p.row_dot(c.probe, d) - c.slope;
         if c.below { -v } else { v }
@@ -450,7 +469,7 @@ impl<'c> Sim<'c> {
         self.s.t = from_ticks(tk);
     }
 
-    fn gate_bits(&self, bits: u64) -> u64 {
+    fn gate_bits(&self, bits: Bits) -> Bits {
         let mut b = bits;
         for (i, sw) in self.c.switches.iter().enumerate() {
             if let Ctl::Gate(g) = sw.ctl {
@@ -469,7 +488,7 @@ impl<'c> Sim<'c> {
         self.c.switches[i].inhibit.is_some_and(|g| self.s.gate_on[g])
     }
 
-    fn ensure(&mut self, bits: u64) -> Result<(), String> {
+    fn ensure(&mut self, bits: Bits) -> Result<(), String> {
         if !self.modes.contains_key(&bits) {
             // 节点悬空（例：四开关 Buck-Boost 四只管子全关，电感两头都没有接到任何地方）：带上漏电再算
             let (sys, floating) = match self.c.mode(bits) {
@@ -485,32 +504,37 @@ impl<'c> Sim<'c> {
             if self.trace && step < self.hmax_t {
                 eprintln!("{}", tr!("[mode] [{}] 欠阻尼振荡限步 {:.3e} s（hmax {:.3e} s）", "[mode] [{}] step limited to {:.3e} s by an underdamped oscillation (hmax {:.3e} s)", self.c.describe_bits(bits), from_ticks(step), self.hmax));
             }
+            let cons = sys.cons.as_ref().map_or(0, |(c, p)| bytes(c) + bytes(p));
+            self.cached += bytes(&sys.a) + bytes(&sys.z) + bytes(&sys.p) + cons;
+            self.built += 1;
             self.modes.insert(bits, ModeEntry { sys, floating, step, hot: FastMap::default(), pow: vec![None; LEVELS] });
         }
         Ok(())
     }
 
-    pub fn sys(&self, bits: u64) -> &ModeSys {
+    pub fn sys(&self, bits: Bits) -> &ModeSys {
         &self.modes[&bits].sys
     }
 
     /// e^{A·TICK·2^k}（按需算、缓存）
-    fn pow_mat(&mut self, bits: u64, k: usize) -> &DMat {
+    fn pow_mat(&mut self, bits: Bits, k: usize) -> &DMat {
         let me = self.modes.get_mut(&bits).unwrap();
         if me.pow[k].is_none() {
             self.stats.expm_calls += 1;
             me.pow[k] = Some(expm(&me.sys.a, TICK * (1u64 << k) as f64));
+            self.cached += bytes(&me.sys.a);
         }
         me.pow[k].as_ref().unwrap()
     }
 
     /// 走 n 个刻度：hmax 子步用整块缓存，其余按二进制位连乘
-    fn advance(&mut self, bits: u64, n: i64, x: &[f64]) -> Vec<f64> {
+    fn advance(&mut self, bits: Bits, n: i64, x: &[f64]) -> Vec<f64> {
         let me = self.modes.get_mut(&bits).unwrap();
         if n == me.step {
             if !me.hot.contains_key(&n) {
                 self.stats.expm_calls += 1;
                 let e = expm(&me.sys.a, from_ticks(n));
+                self.cached += bytes(&e);
                 me.hot.insert(n, e);
             }
             self.stats.matvecs += 1;
@@ -531,7 +555,7 @@ impl<'c> Sim<'c> {
     }
 
     /// 各二极管判据值 g 和变化率 dg/dt（非二极管位置填 0）：判据是 x 的仿射函数，变化率 = 判据行 · (A·x)
-    fn guard_rates(&self, bits: u64, x: &[f64], d: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    fn guard_rates(&self, bits: Bits, x: &[f64], d: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let sys = self.sys(bits);
         let ns = self.c.switches.len();
         let (mut g, mut m) = (vec![0.0; ns], vec![0.0; ns]);
@@ -560,7 +584,7 @@ impl<'c> Sim<'c> {
     }
 
     /// 二极管判据在终点越界的（要求根的事件）：和 settle 同一个判据 diode_viol
-    fn diode_cands(&mut self, bits: u64, x1: &[f64]) -> Vec<Guard> {
+    fn diode_cands(&mut self, bits: Bits, x1: &[f64]) -> Vec<Guard> {
         let mut cands = vec![];
         let c = self.c;
         for (i, sw) in c.switches.iter().enumerate() {
@@ -577,7 +601,7 @@ impl<'c> Sim<'c> {
 
     /// 二极管判据容差：导通侧电流 ≥ −tol、关断侧电压 ≤ tol 算在界内。
     /// tol = max(绝对下限, REL_TOL · Σ|判据行系数 · 状态|)：舍入跟着电流 / 电压量级走。
-    fn diode_tol(&self, bits: u64, i: usize, on: bool, x: &[f64]) -> f64 {
+    fn diode_tol(&self, bits: Bits, i: usize, on: bool, x: &[f64]) -> f64 {
         let z = &self.sys(bits).z;
         let sw = &self.c.switches[i];
         if on {
@@ -597,7 +621,7 @@ impl<'c> Sim<'c> {
     /// 二极管 i 在开关组合 bits、状态 x 下的越界量（0 = 自洽）。settle 翻转、diode_cands 报事件、
     /// root 起点已在界外时判界都用它，三处口径一致。
     /// 导通侧电流为负但在保留带内、且关掉后会正偏时不算越界（电流正要从 0 往上长，负值是积分漂移）。
-    fn diode_viol(&mut self, bits: u64, i: usize, on: bool, x: &[f64]) -> f64 {
+    fn diode_viol(&mut self, bits: Bits, i: usize, on: bool, x: &[f64]) -> f64 {
         let g = self.guard_val(bits, Guard::Sw(i, on), x);
         let tol = self.diode_tol(bits, i, on, x);
         if !on {
@@ -620,7 +644,7 @@ impl<'c> Sim<'c> {
     /// 每个二极管判据用两端值 + 导数（×h）做三次 Hermite，极值越界就返回极值位置 s∈(0,1)（取最早的）。
     /// 门槛：终点的 diode_tol（关断侧另有下限 EXC_V_ABS），且不低于两端自己的越界量
     /// （两端都被 settle / 保留带接受了，中间只有比两端更越界才算脉冲）。
-    fn excursion(&self, bits: u64, g0v: &[f64], m0v: &[f64], g1v: &[f64], m1v: &[f64], t1v: &[f64], h: f64) -> Option<f64> {
+    fn excursion(&self, bits: Bits, g0v: &[f64], m0v: &[f64], g1v: &[f64], m1v: &[f64], t1v: &[f64], h: f64) -> Option<f64> {
         let mut best: Option<f64> = None;
         for (i, sw) in self.c.switches.iter().enumerate() {
             if !matches!(sw.ctl, Ctl::Diode) || self.inhibited(i) {
@@ -636,7 +660,7 @@ impl<'c> Sim<'c> {
         best
     }
 
-    fn guard_val(&self, bits: u64, g: Guard, x: &[f64]) -> f64 {
+    fn guard_val(&self, bits: Bits, g: Guard, x: &[f64]) -> f64 {
         let sys = self.sys(bits);
         match g {
             Guard::Sw(i, on) => {
@@ -671,7 +695,7 @@ impl<'c> Sim<'c> {
 
     /// 悬空节点的开关组合定下来以后，如果电感电流只能从断开的开关漏电走（电压远高于电路里本来的），
     /// 就是没有续流通路：几个 L/R 以后电流就没了，按那时的状态记一次
-    fn note_leaked(&mut self, bits: u64) {
+    fn note_leaked(&mut self, bits: Bits) {
         let z = &self.sys(bits).z;
         let v = self.c.switches.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 0).map(|(_, sw)| Self::across(z, sw, &self.s.x).abs()).fold(0.0, f64::max);
         if v <= 100.0 * self.quiet_volts(z, &self.s.x) {
@@ -686,7 +710,7 @@ impl<'c> Sim<'c> {
     /// 电感电流没有去处时，找该导通的一组二极管。断开的开关都带一点漏电，漏电上压出的电压远高于电路里本来的电压、
     /// 而且正偏的二极管就是要导通的：从最高的开始一只一只开，开错的（电流倒流）再关掉，直到自洽。
     /// 找不到就返回 None（真的没有通路，由调用的地方按强制换流处理）。
-    fn find_commutation(&mut self, bits: u64, x: &[f64]) -> Option<u64> {
+    fn find_commutation(&mut self, bits: Bits, x: &[f64]) -> Option<Bits> {
         let c = self.c;
         let vmax = self.quiet_volts(&c.mode_leak(bits, G_SEARCH).ok()?.z, x);
         let mut nb = bits;
@@ -813,7 +837,7 @@ impl<'c> Sim<'c> {
 
     /// watch 量的「算 0」阈值：绝对 ZTOL，或各项乘积绝对值之和的 1e-9（结构上为 0 的量
     /// ——比如整流管全关时的副边电流——只剩舍入噪声，不能每个子步都算一次过零）
-    fn wtol(&self, bits: u64, k: usize, x: &[f64]) -> f64 {
+    fn wtol(&self, bits: Bits, k: usize, x: &[f64]) -> f64 {
         ZTOL.max(1e-9 * self.sys(bits).p.row_abs_dot(self.c.watch[k], x))
     }
 
@@ -841,14 +865,14 @@ impl<'c> Sim<'c> {
         };
         self.s.x = x;
         self.keep = keep;
-        let gates = self.s.gate_on.iter().enumerate().fold(0u64, |a, (i, &g)| a | (g as u64) << i);
+        let gates = self.s.gate_on.iter().enumerate().fold(0, |a, (i, &g)| a | (g as Bits) << i);
         let row = Row { t: self.s.t, kind, ev, bits: self.s.bits, gates, vals };
         self.rec.as_mut().unwrap().push(row);
     }
 
     /// 在 (0, n] 个刻度里找 guard 越界的第一个刻度：按位二分（从高位起试走 2^k），每层一次矩阵乘向量。
     /// 返回 (越界后一侧的刻度数, 该时刻的状态)。前提：x 在界内、走 n 个刻度后在界外。
-    fn root(&mut self, bits: u64, x: &[f64], n: i64, g: Guard) -> (i64, Vec<f64>) {
+    fn root(&mut self, bits: Bits, x: &[f64], n: i64, g: Guard) -> (i64, Vec<f64>) {
         let inside = match g {
             Guard::Sw(_, on) => if on { 1.0 } else { -1.0 },
             Guard::W(k) => self.s.last_sign[k],
@@ -904,7 +928,7 @@ impl<'c> Sim<'c> {
     }
 
     /// 一组越界判据里最早的根 (刻度, 判据, 状态)；同一刻度取排在前面的。空集返回刻度 i64::MAX。
-    fn first_root(&mut self, bits: u64, x: &[f64], n: i64, gs: &[Guard]) -> (i64, Guard, Vec<f64>) {
+    fn first_root(&mut self, bits: Bits, x: &[f64], n: i64, gs: &[Guard]) -> (i64, Guard, Vec<f64>) {
         let mut best = (i64::MAX, Guard::W(0), vec![]);
         for &g in gs {
             let (tau, xe) = self.root(bits, x, n, g);
@@ -972,6 +996,10 @@ impl<'c> Sim<'c> {
             let mut tstop = tg.min(end);
             // 记录时：开关状态变化后按 20 ps ×4 递增加密采样，快过程（Ron·Coss 几十 ps）在波形上也是陡的
             let bits = self.s.bits;
+            if self.cached > self.cache_max {
+                self.modes.clear();
+                self.cached = 0;
+            }
             self.ensure(bits)?;
             // 正在盯着的比较器；消隐还没完的，走到消隐结束那一刻再看。
             // 此刻已经越过门槛的（消隐刚完，或信号随开关动作跳变）立刻触发
@@ -1278,6 +1306,24 @@ mod tests {
         // 0.4 s 内刻度 × TICK 精确往返
         let k = to_ticks(0.4);
         assert_eq!(to_ticks(from_ticks(k)), k);
+    }
+
+    /// 矩阵缓存满了清空重来，波形一位不差
+    #[test]
+    fn cache_limit_does_not_change_results() {
+        let net = "V V1 vin 0 12\nGATE HS period=5u on=0.05u off=2.05u\nGATE LS period=5u on=2.15u off=4.95u\nM Q1 vin sw gate=HS ron=10m vf=0.7 rd=5m coss=500p\nM Q2 sw 0 gate=LS ron=10m vf=0.7 rd=5m coss=500p\nL L1 sw vo 10u\nC Co vo 0 100u\nR RL vo 0 2.5\n";
+        let c = Circuit::parse(net).unwrap();
+        let run = |max: usize| {
+            let mut s = Sim::new(&c, 2e-8).unwrap();
+            s.cache_max = max;
+            s.rec = Some(vec![]);
+            s.run_until(50e-6).unwrap();
+            let r: Vec<_> = s.rec.take().unwrap().into_iter().map(|r| (r.t.to_bits(), r.bits, r.vals.iter().map(|v| v.to_bits()).collect::<Vec<_>>())).collect();
+            (r, s.n_modes())
+        };
+        let ((a, na), (b, nb)) = (run(CACHE_MAX), run(5000));
+        assert!(nb > 3 * na, "{na} {nb}");
+        assert!(a == b);
     }
 
     /// 几只二极管要同时开通才能续流、节点上又没有电容：以前把电感电流切断，或者报方程奇异。

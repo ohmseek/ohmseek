@@ -266,7 +266,7 @@ impl Rec for Acc {
 }
 
 /// 状态坐标一致性：电源改成交流源后，状态矩阵的电路块应和原网表完全相同（只多了输入列）
-fn same_coords(c0: &Circuit, c1: &Circuit, bits: u64) -> Result<(), String> {
+fn same_coords(c0: &Circuit, c1: &Circuit, bits: crate::circuit::Bits) -> Result<(), String> {
     let (m0, m1) = (c0.mode(bits)?, c1.mode(bits)?);
     let nd = c0.nd;
     if c1.nd != nd {

@@ -20,7 +20,7 @@ fn main() {
     }
     let text = std::fs::read_to_string(&a[1]).expect("cannot read the netlist");
     let c = Circuit::parse(&text).expect("netlist error");
-    let mut bits = 0u64;
+    let mut bits = 0;
     for nm in a[2].split(',').filter(|s| !s.is_empty()) {
         let i = c.switches.iter().position(|s| s.name == nm).unwrap_or_else(|| panic!("no switch {nm}"));
         bits |= 1 << i;

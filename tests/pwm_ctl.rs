@@ -217,6 +217,27 @@ fn several_pulses_per_period() {
     assert!(o.status.code() == Some(2) && text(&o).contains("off = 1.7 for gate G"), "{}", text(&o));
 }
 
+/// 门极多于 64 个：100 路各带一个电阻，每路的脉冲都落在自己该在的位置
+#[test]
+fn a_hundred_gates() {
+    let d = dir("many");
+    let n = 100;
+    let net: String = (0..n).map(|k| format!("GATE G{k} ext\nS S{k} a m{k} gate=G{k} ron=1\nR R{k} m{k} 0 9\n")).collect();
+    std::fs::write(d.0.join("g.cir"), format!("V V1 a 0 10\n{net}")).unwrap();
+    let gates = (0..n).map(|k| format!("G{k}")).collect::<Vec<_>>().join(" ");
+    let body = "int k; last = 0; pwm->freq = 100e3; for (k = 0; k < 100; k++) { pwm->gate[k].on = k * 0.005; pwm->gate[k].off = 0.5 + k * 0.004; }";
+    std::fs::write(d.0.join("g.c"), ctl("0", "v(m0)", &gates, body)).unwrap();
+    let o = go(&d.0, &["g.cir", "--ctl", "g.c", "--tend", "19.9u", "--trace", "0", "19.9u", "--out", "g.csv"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let t = table(&d.0.join("g.trace.csv"));
+    for k in [1, 40, 63, 64, 65, 99] {
+        let v = col(&t, &format!("v(m{k})"));
+        let e: Vec<f64> = v.windows(2).filter(|w| (w[0].1 - w[1].1).abs() > 1.0).map(|w| w[1].0 * 1e6).collect();
+        let (on, off) = (10.0 + 0.05 * k as f64, 15.0 + 0.04 * k as f64);
+        assert!(e.len() == 2 && (e[0] - on).abs() < 1e-6 && (e[1] - off).abs() < 1e-6, "{k} {e:?} {on} {off}");
+    }
+}
+
 #[test]
 fn mistakes_are_reported() {
     let d = dir("bad");

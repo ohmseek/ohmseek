@@ -185,6 +185,11 @@ pub struct Mosfet {
     pub gate: String,
 }
 
+/// 开关组合（第 i 位 = 第 i 个开关导通），也用来存各门极的电平
+pub type Bits = u128;
+/// 开关、门极各最多多少个（MOSFET 算两个开关：沟道和体二极管）
+pub const MAX_BITS: usize = Bits::BITS as usize;
+
 /// 一个开关组合下的线性系统
 pub struct ModeSys {
     pub a: DMat, // (nd+nu)×(nd+nu)，u 块 = 振荡器 Ω（常数行 0）
@@ -706,6 +711,12 @@ impl Circuit {
                 _ => unreachable!(),
             }
         }
+        for (n, zh, en) in [(switches.len(), "开关", "switches"), (gates.len(), "门极", "gates")] {
+            if n > MAX_BITS {
+                let what = crate::lang::pick(zh, en);
+                return Err(tr!("网表里有 {n} 个{what}，最多 {MAX_BITS} 个（M 算两个开关：沟道和体二极管；D、S 各算一个）", "the netlist has {n} {what}; the limit is {MAX_BITS} (an M counts as two switches, its channel and its body diode; a D or an S counts as one)"));
+            }
+        }
         // MOSFET 组
         let sw_idx: HashMap<String, usize> = switches.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
         for (nm, g, single) in &mos {
@@ -937,12 +948,12 @@ impl Circuit {
     }
 
     /// 开关组合（bit i = 第 i 个开关导通）下的线性系统
-    pub fn mode(&self, bits: u64) -> Result<ModeSys, String> {
+    pub fn mode(&self, bits: Bits) -> Result<ModeSys, String> {
         self.mode_leak(bits, 0.0)
     }
 
     /// 同上，断开的开关另并一个漏电导 g（S）；g = 0 就是理想断开
-    pub fn mode_leak(&self, bits: u64, g: f64) -> Result<ModeSys, String> {
+    pub fn mode_leak(&self, bits: Bits, g: f64) -> Result<ModeSys, String> {
         let n = self.n;
         let nu = self.nu;
         let mut m = self.m0.clone();
@@ -1167,7 +1178,7 @@ impl Circuit {
         self.d_idx.iter().enumerate().filter(move |(_, &d)| d >= nn).map(|(k, _)| k)
     }
 
-    pub fn describe_bits(&self, bits: u64) -> String {
+    pub fn describe_bits(&self, bits: Bits) -> String {
         self.switches.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1).map(|(_, s)| s.name.as_str()).collect::<Vec<_>>().join(",")
     }
 
@@ -1396,6 +1407,27 @@ mod tests {
         // 单端接地照常
         let c = Circuit::parse("V V1 a 0 1\nR R1 a b 1k\nC C1 0 b 1u ic=5\n").unwrap();
         assert!((c.x0[0] + 5.0).abs() < 1e-12 || (c.x0[0] - 5.0).abs() < 1e-12);
+    }
+
+    /// 开关数正好到上限能用、每一位都分得开；多一个就报错（以前超过 64 个会悄悄算错）
+    #[test]
+    fn switch_count_limit() {
+        let net = |n: usize| {
+            let s: String = (0..n).map(|k| format!("S S{k} a b{k} gate=G ron=1\nR R{k} b{k} 0 {}\n", k + 1)).collect();
+            format!("V V1 a 0 1\nGATE G period=1u on=0 off=0.5u\n{s}")
+        };
+        let c = Circuit::parse(&net(MAX_BITS)).unwrap();
+        for k in [0, 63, 64, 65, MAX_BITS - 1] {
+            assert_eq!(c.describe_bits(1 << k), format!("S{k}"));
+            let ms = c.mode(1 << k).unwrap();
+            for j in [0, 63, 64, 65, MAX_BITS - 1] {
+                let i = ms.p.row_dot(c.probe_index(&format!("i(R{j})")).unwrap(), &c.x0);
+                let want = if j == k { 1.0 / (k as f64 + 2.0) } else { 0.0 };
+                assert!((i - want).abs() < 1e-12, "{k} {j} {i} {want}");
+            }
+        }
+        let e = perr(&net(MAX_BITS + 1));
+        assert!(e.contains("129 switches"), "{e}");
     }
 
     #[test]

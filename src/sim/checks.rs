@@ -9,6 +9,7 @@
 //! - 电感电流没有续流通路、被投影强制改变（清零）时计数并累计丢弃的储能（stats + 首次告警）。
 
 use super::{from_ticks, to_ticks, Sim, LEVELS, TICK};
+use crate::circuit::Bits;
 
 /// 能表示的最长时间（刻度）：2^62 个刻度 ≈ 4096 s。
 /// hmax 必须小于它（幂表 0..LEVELS−1 级只覆盖 n < 2^62）；结束时刻、门极周期 / 时刻不超过它，
@@ -231,7 +232,7 @@ impl<'c> Sim<'c> {
 
     /// settle 里的强制换流投影（让路失败、约束残差是物理量级）：计数；电感储能下降的另记一次「电感电流被强制清零」
     /// 和丢弃的储能（J）。首次发生时不管 OHMSEEK_TRACE 都打一行警告，之后只计数（stats，命令行结束时汇总）。
-    pub(super) fn note_forced(&mut self, bits: u64, xp: &[f64]) {
+    pub(super) fn note_forced(&mut self, bits: Bits, xp: &[f64]) {
         self.stats.forced_commutations += 1;
         let c = self.c;
         let p = &self.sys(bits).p;

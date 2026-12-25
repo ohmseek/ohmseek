@@ -10,6 +10,7 @@
 //! 对账：Σ源 − Σ损耗 − 跳变损耗 − Δ储能 ≈ 0（EnergyReport::balance）。
 
 use super::{from_ticks, FastMap, Sim};
+use crate::circuit::Bits;
 use crate::dmat::DMat;
 
 #[derive(Clone, Debug)]
@@ -26,19 +27,19 @@ pub(super) struct Energy {
     exprs: Vec<Vec<(usize, f64)>>,
     terms: Vec<ETerm>,
     stored: Vec<(String, usize, f64)>,
-    rows: FastMap<u64, DMat>,
+    rows: FastMap<Bits, DMat>,
     acc: Vec<f64>,
     t0: f64,
     stored0: Vec<f64>,
     jump_loss: f64,
     jumps: u64,
-    jump_list: Vec<(f64, f64, u64)>,
+    jump_list: Vec<(f64, f64, Bits)>,
     /// 上一子步终点（开关组合, 状态）：下一子步起点和它的储能差 = 子步之间的跳变
-    last: Option<(u64, Vec<f64>)>,
+    last: Option<(Bits, Vec<f64>)>,
     gap: f64,
-    gap_list: Vec<(f64, f64, u64, u64)>,
+    gap_list: Vec<(f64, f64, Bits, Bits)>,
     /// 每个开关组合里子步内的对账残差（源 − 损耗 − Δ储能）和子步数
-    per_mode: FastMap<u64, (f64, u64)>,
+    per_mode: FastMap<Bits, (f64, u64)>,
     /// energy_start 时的 (stats.inductor_cuts, stats.inductor_cut_j)：结束时取差
     cut0: (u64, f64),
 }
@@ -187,7 +188,7 @@ impl<'c> Sim<'c> {
                 g.into_iter().map(|(t, d, b0, b1)| (t, d, self.c.describe_bits(b0), self.c.describe_bits(b1))).collect()
             },
             mode_resid: {
-                let mut m: Vec<(u64, f64, u64)> = e.per_mode.iter().map(|(&b, &(r, n))| (b, r, n)).collect();
+                let mut m: Vec<(Bits, f64, u64)> = e.per_mode.iter().map(|(&b, &(r, n))| (b, r, n)).collect();
                 m.sort_by(|a, b| b.1.abs().partial_cmp(&a.1.abs()).unwrap());
                 m.truncate(20);
                 m.into_iter().map(|(b, r, n)| (self.c.describe_bits(b), r, n)).collect()
@@ -195,7 +196,7 @@ impl<'c> Sim<'c> {
         })
     }
 
-    fn energy_rows(&mut self, bits: u64) -> DMat {
+    fn energy_rows(&mut self, bits: Bits) -> DMat {
         let _ = self.ensure(bits);
         let e = self.energy.as_ref().unwrap();
         if let Some(r) = e.rows.get(&bits) {
@@ -214,7 +215,7 @@ impl<'c> Sim<'c> {
         m
     }
 
-    fn stored_parts(&mut self, bits: u64, x: &[f64]) -> Vec<f64> {
+    fn stored_parts(&mut self, bits: Bits, x: &[f64]) -> Vec<f64> {
         let rows = self.energy_rows(bits);
         let y = rows.matvec(x);
         self.energy.as_ref().unwrap().stored.iter().map(|&(_, k, cf)| cf * y[k] * y[k]).collect()
@@ -229,7 +230,7 @@ impl<'c> Sim<'c> {
 
     /// 一段 2^j 个刻度：j ≥ 3 用 8 格复化 Simpson（j = 2 用 4 格），否则逐刻度梯形。返回段末状态。
     /// 8 格：事件后 Ron·Coss 尖峰的 ½CV² 误差 ~1e-5（4 格时 1.5e-4，测试 ps_spike_energy）。
-    fn energy_piece(&mut self, bits: u64, j: usize, x: Vec<f64>, rows: &DMat, acc: &mut [f64]) -> Vec<f64> {
+    fn energy_piece(&mut self, bits: Bits, j: usize, x: Vec<f64>, rows: &DMat, acc: &mut [f64]) -> Vec<f64> {
         let (q, m) = if j >= 3 { (j - 3, 8usize) } else if j == 2 { (0, 4) } else { (0, 1usize << j) };
         let h = from_ticks(1i64 << q);
         let mut fs = vec![self.energy_f(rows, &x)];
@@ -249,7 +250,7 @@ impl<'c> Sim<'c> {
     }
 
     /// 已提交的子步：从 x0 在开关组合 bits 下走 n 个刻度
-    pub(super) fn energy_step(&mut self, bits: u64, x0: &[f64], n: i64) {
+    pub(super) fn energy_step(&mut self, bits: Bits, x0: &[f64], n: i64) {
         if n <= 0 {
             return;
         }
@@ -299,7 +300,7 @@ impl<'c> Sim<'c> {
     }
 
     /// 投影（强制换流）前后的储能差记为跳变损耗
-    pub(super) fn energy_jump(&mut self, bits: u64, xp: &[f64]) {
+    pub(super) fn energy_jump(&mut self, bits: Bits, xp: &[f64]) {
         let x = self.s.x.clone();
         let e0: f64 = self.stored_parts(bits, &x).iter().sum();
         let e1: f64 = self.stored_parts(bits, xp).iter().sum();

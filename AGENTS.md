@@ -114,7 +114,7 @@ The C file defines `OHMSEEK_CTL_FOR 2`, includes `ohmseek_ctl.h` (supplied by th
 |---|---|
 | `ohmseek_ctl_fs` | Control frequency in Hz, up to 10 MHz. `0` = once per PWM period, at its start |
 | `ohmseek_ctl_inputs` | Names of the signals to read, separated by spaces: `.probe` names, `v(node)`, `i(element)` |
-| `ohmseek_ctl_gates` | Names of the gates to drive (at most 16). It must list every `GATE name ext` in the netlist; other gates may have fixed timing, for example a load-step switch |
+| `ohmseek_ctl_gates` | Names of the gates to drive (at most 128). It must list every `GATE name ext` in the netlist; other gates may have fixed timing, for example a load-step switch |
 | `ohmseek_ctl_init` | Resets the state |
 | `ohmseek_ctl_step(in, pwm)` | One control step. `in[]` and `pwm->gate[]` follow the order of the two lists |
 | `ohmseek_ctl_vars` | Table of variables to add to the CSV and the page |
@@ -290,6 +290,7 @@ Low-priority background processes are fine: on CPUs with performance and efficie
 ## Limits to tell the user about
 
 - Switches are ideal apart from resistance, forward voltage and a fixed Coss. There is no nonlinear Coss, reverse recovery or core saturation, and switching loss is not calculated. Conduction loss can be computed from the waveforms; do not present it as total efficiency.
+- At most 128 switches in one netlist: an `M` counts as two (channel and body diode), a `D` or an `S` as one. Large multilevel converters run slowly, because every new combination of switch states needs its own matrices; use fewer cells per arm if possible.
 - An open switch is a perfect open circuit. The one exception: when a switch state leaves part of the circuit connected to nothing, for example all four switches of a four-switch buck-boost off at zero current, every open switch gets 1 megohm in that state so the floating voltages are defined.
 - C code runs at its sampling instants with no execution time, interrupts or ADC quantization unless the code models them.
 - Simulation does not replace measurement, least of all for safety-critical or high-voltage hardware.

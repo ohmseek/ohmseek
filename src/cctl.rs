@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// 第 2 版一次最多驱动多少个门极（和 ohmseek_ctl.h 的 OHMSEEK_MAX_GATES 一致）
-pub const MAX_GATES: usize = 16;
+pub const MAX_GATES: usize = 128;
 /// 每个门极一个周期里除 gate[k] 外还能再加几个脉冲（OHMSEEK_MAX_EXTRA）
 pub const MAX_EXTRA: usize = 3;
 /// 比较器个数（OHMSEEK_MAX_CMPS）
@@ -55,7 +55,7 @@ pub struct CmpCfg {
 
 /// 第 2 版的输出（ohmseek_pwm）
 #[repr(C)]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Pwm {
     pub freq: f64,
     pub off: i32,
@@ -64,6 +64,13 @@ pub struct Pwm {
     pub cmp: [CmpCfg; MAX_CMPS],
     /// 程序写给 C 代码看的：刚结束的那个 PWM 周期实际多长（秒）
     pub last_period: f64,
+}
+
+impl Default for Pwm {
+    fn default() -> Self {
+        let p = Pulse::default();
+        Pwm { freq: 0.0, off: 0, gate: [p; MAX_GATES], extra: [[p; MAX_EXTRA]; MAX_GATES], cmp: Default::default(), last_period: 0.0 }
+    }
 }
 
 /// CSV 里的数：float 变量按 f32 的最短写法，double 按 f64 的

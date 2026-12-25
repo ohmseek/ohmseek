@@ -232,7 +232,7 @@ impl Rec for NoRec {
 /// 区间积分缓存：每个开关组合、每个 2^k 刻度一对 (e^{A h}, P_outs·∫₀ʰ e^{As} ds)
 #[derive(Default)]
 struct IntCache {
-    lv: HashMap<u64, Vec<Option<(DMat, DMat)>>>,
+    lv: HashMap<crate::circuit::Bits, Vec<Option<(DMat, DMat)>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -310,7 +310,7 @@ impl<'c> Sys<'c> {
     }
 
     /// 开关组合 bits 下 2^k 刻度的 (e^{A h}, P_outs·∫₀ʰ e^{As} ds)：增广矩阵 [[A, I], [0, 0]] 的指数
-    fn level(&mut self, bits: u64, k: usize) -> &(DMat, DMat) {
+    fn level(&mut self, bits: crate::circuit::Bits, k: usize) -> &(DMat, DMat) {
         let lv = self.cache.lv.entry(bits).or_insert_with(|| vec![None; crate::sim::LEVELS]);
         if lv[k].is_none() {
             let sys = self.sim.sys(bits);
