@@ -146,6 +146,8 @@ pub struct Stats {
 #[derive(Clone, Copy, Debug)]
 enum Guard {
     Sw(usize, bool),
+    /// 饱和电感的拐点（Circuit::knees 的下标, 现在是不是过了它）
+    K(usize, bool),
     W(usize),
     /// 比较器（门槛随时间变，判据值用 cmp_val 算）
     C(usize),
@@ -586,7 +588,12 @@ impl<'c> Sim<'c> {
     fn guard_rates(&self, bits: Bits, x: &[f64], d: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let sys = self.sys(bits);
         let ns = self.c.switches.len();
-        let (mut g, mut m) = (vec![0.0; ns], vec![0.0; ns]);
+        let nk = self.c.knees.len();
+        let (mut g, mut m) = (vec![0.0; ns + nk], vec![0.0; ns + nk]);
+        for (j, k) in self.c.knees.iter().enumerate() {
+            g[ns + j] = self.knee_val(j, x);
+            m[ns + j] = k.sign * d[k.x];
+        }
         for (i, sw) in self.c.switches.iter().enumerate() {
             if !matches!(sw.ctl, Ctl::Diode) {
                 continue;
@@ -611,6 +618,25 @@ impl<'c> Sim<'c> {
         (g, m)
     }
 
+    /// 拐点 j 的判据值：> 0 = 过了
+    #[inline]
+    fn knee_val(&self, j: usize, x: &[f64]) -> f64 {
+        let k = &self.c.knees[j];
+        k.sign * x[k.x] - k.level
+    }
+
+    /// 拐点 j 现在的状态 on 和 ψ 不符
+    fn knee_viol(&self, j: usize, on: bool, x: &[f64]) -> bool {
+        let v = self.knee_val(j, x);
+        (if on { -v } else { v }) > REL_TOL * self.c.knees[j].level
+    }
+
+    /// 按 ψ 定各饱和电感在哪一段
+    fn knee_bits(&self, bits: Bits, x: &[f64]) -> Bits {
+        let ns = self.c.switches.len();
+        (0..self.c.knees.len()).filter(|&j| self.knee_viol(j, bits >> (ns + j) & 1 == 1, x)).fold(bits, |b, j| b ^ 1 << (ns + j))
+    }
+
     /// 二极管判据在终点越界的（要求根的事件）：和 settle 同一个判据 diode_viol
     fn diode_cands(&mut self, bits: Bits, x1: &[f64]) -> Vec<Guard> {
         let mut cands = vec![];
@@ -622,6 +648,12 @@ impl<'c> Sim<'c> {
             }
             if self.diode_viol(bits, i, on, x1) > 0.0 {
                 cands.push(Guard::Sw(i, on));
+            }
+        }
+        for j in 0..c.knees.len() {
+            let on = bits >> (c.switches.len() + j) & 1 == 1;
+            if self.knee_viol(j, on, x1) {
+                cands.push(Guard::K(j, on));
             }
         }
         cands
@@ -685,6 +717,13 @@ impl<'c> Sim<'c> {
             let thr = if on { t1v[i] } else { t1v[i].max(EXC_V_ABS) }.max(g0).max(g1);
             best = earlier(best, hermite_peak(g0, sgn * m0v[i] * h, g1, sgn * m1v[i] * h, thr));
         }
+        let ns = self.c.switches.len();
+        for (j, k) in self.c.knees.iter().enumerate() {
+            let i = ns + j;
+            let sgn = if bits >> i & 1 == 1 { -1.0 } else { 1.0 };
+            let (g0, g1) = (sgn * g0v[i], sgn * g1v[i]);
+            best = earlier(best, hermite_peak(g0, sgn * m0v[i] * h, g1, sgn * m1v[i] * h, (1e-9 * k.level).max(g0).max(g1)));
+        }
         best
     }
 
@@ -701,6 +740,7 @@ impl<'c> Sim<'c> {
                     va - vb - sw.vf
                 }
             }
+            Guard::K(j, _) => self.knee_val(j, x),
             Guard::W(k) => sys.p.row_dot(self.c.watch[k], x),
             Guard::C(_) => unreachable!("comparator thresholds depend on time: use cmp_val"),
         }
@@ -794,7 +834,8 @@ impl<'c> Sim<'c> {
         self.check_finite()?;
         let c = self.c;
         let nsw = c.switches.len();
-        for _ in 0..(4 * nsw + 8) {
+        for _ in 0..(4 * (nsw + c.knees.len()) + 8) {
+            self.s.bits = self.knee_bits(self.s.bits, &self.s.x);
             let bits = self.s.bits;
             self.ensure(bits).map_err(|e| tr!("t={:.9e}：{e}", "t={:.9e}: {e}", self.s.t))?;
             // 指数 2 的开关组合：当前状态不满足约束（电感电流无处可去 / 电容电压被强行并联），
@@ -841,7 +882,20 @@ impl<'c> Sim<'c> {
                         eprintln!("{}", tr!("[settle] t={:.6e} 约束残差 {resid:.3e}，投影（强制换流）[{}]", "[settle] t={:.6e} constraint residual {resid:.3e}, projected (forced commutation) [{}]", self.s.t, c.describe_bits(bits)));
                     }
                 }
-                let xp = p.matvec(&self.s.x);
+                let mut xp = p.matvec(&self.s.x);
+                // 投影把饱和电感带出了这一段：按新的一段接着投影，合起来算一次
+                let mut kb = self.knee_bits(bits, &xp);
+                for _ in 0..c.knees.len() {
+                    if kb == self.s.bits {
+                        break;
+                    }
+                    self.s.bits = kb;
+                    self.ensure(kb).map_err(|e| tr!("t={:.9e}：{e}", "t={:.9e}: {e}", self.s.t))?;
+                    if let Some((_, p)) = &self.sys(kb).cons {
+                        xp = p.matvec(&xp);
+                    }
+                    kb = self.knee_bits(kb, &xp);
+                }
                 if over {
                     self.note_forced(bits, &xp); // 让路失败的强制换流：计数
                 }
@@ -849,6 +903,9 @@ impl<'c> Sim<'c> {
                     self.energy_jump(bits, &xp);
                 }
                 self.s.x = xp;
+                if self.s.bits != bits {
+                    continue;
+                }
             }
             let x = self.s.x.clone();
             let mut worst: Option<(usize, f64)> = None;
@@ -875,6 +932,8 @@ impl<'c> Sim<'c> {
                     }
                     self.s.bits = if bits >> i & 1 == 1 { bits & !(1 << i) } else { self.turn_on(bits, i) };
                 }
+                // 投影动过 ψ，可能换了段
+                None if self.knee_bits(bits, &self.s.x) != bits => {}
                 None => {
                     if self.modes[&bits].floating {
                         self.note_leaked(bits);
@@ -925,7 +984,7 @@ impl<'c> Sim<'c> {
     /// 返回 (越界后一侧的刻度数, 该时刻的状态)。前提：x 在界内、走 n 个刻度后在界外。
     fn root(&mut self, bits: Bits, x: &[f64], n: i64, g: Guard) -> (i64, Vec<f64>) {
         let inside = match g {
-            Guard::Sw(_, on) => if on { 1.0 } else { -1.0 },
+            Guard::Sw(_, on) | Guard::K(_, on) => if on { 1.0 } else { -1.0 },
             Guard::W(k) => self.s.last_sign[k],
             Guard::C(_) => 0.0, // 不用：下面直接看 cmp_val
         };
@@ -933,7 +992,7 @@ impl<'c> Sim<'c> {
         // 按符号找的话二分全落在界外、返回 +1 刻度，翻转后 settle 又翻回来，每圈只走 1 刻度（芝诺）。
         let by_viol = match g {
             Guard::Sw(_, _) => self.guard_val(bits, g, x) * inside < 0.0,
-            Guard::W(_) | Guard::C(_) => false,
+            Guard::K(..) | Guard::W(_) | Guard::C(_) => false,
         };
         let top = 63 - (n as u64).leading_zeros() as usize;
         let mut lo: i64 = 0;
@@ -1212,6 +1271,14 @@ impl<'c> Sim<'c> {
                     self.cmps[k].fired = true;
                     self.tripped = Some(k);
                     return self.check_finite();
+                }
+                Guard::K(j, _) => {
+                    self.record(1, -1);
+                    self.s.bits = bits ^ 1 << (self.c.switches.len() + j);
+                    self.settle()?;
+                    self.reset_signs()?;
+                    self.stats.diode_events += 1;
+                    self.record(2, -1);
                 }
                 Guard::Sw(i, on) => {
                     self.record(1, -1);

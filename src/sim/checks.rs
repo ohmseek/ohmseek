@@ -239,9 +239,11 @@ impl<'c> Sim<'c> {
         let (mut e0, mut e1, mut step) = (0.0, 0.0, 0.0f64);
         for el in c.elems.iter().filter(|e| e.kind == 'L') {
             if let Some(k) = c.probe_index(&format!("i({})", el.name)) {
-                let (i0, i1) = (p.row_dot(k, &self.s.x), p.row_dot(k, xp));
-                e0 += 0.5 * el.v * i0 * i0;
-                e1 += 0.5 * el.v * i1 * i1;
+                let sat = c.sats.iter().find(|s| s.name == el.name);
+                let cur = |x: &[f64]| sat.map_or_else(|| p.row_dot(k, x), |s| s.current(x));
+                let (i0, i1) = (cur(&self.s.x), cur(xp));
+                e0 += c.inductor_energy(el, i0, &self.s.x);
+                e1 += c.inductor_energy(el, i1, xp);
                 step = step.max((i0 - i1).abs());
             }
         }

@@ -12,6 +12,8 @@
 //! R  RL  vo 0 1.2
 //! C  CR  b 0 30n [ic=200]                ic 只对有电容的节点生效
 //! L  LR  sw a 60u [ic=0]
+//! L  LM  a 0 500u sat=8:50u,12:5u         会饱和的电感：|i| 超过 8 A 后增量电感 50 µH，超过 12 A 后 5 µH（正负对称）；
+//!                                        另有自动探针 flux(LM) = 磁链（V·s）
 //! D  D1  s1 vo [vf=0.7] [ron=0]          理想二极管：导通 = Vf 串 Ron，关断 = 开路
 //! S  S1  a b gate=HS1 [ron=0]            双向开关（门极控制）
 //! T  T1  a k gate=G1 [vf=1.2] [ron=0]    晶闸管：门极开着又正偏才开通；开通后不看门极，电流过零才关断
@@ -33,7 +35,7 @@
 //!
 //! 解析规则（写错就报错，报行号和元件名，不静默忽略）：
 //! - 地：`0` 和 `gnd`（不分大小写：GND、Gnd 都是地）。
-//! - 每种元件只认上面列出的键（R、K 没有键；C、L 只有 ic；V 只有 amp f ph；D 有 vf ron；S、T 有 gate ron vf；
+//! - 每种元件只认上面列出的键（R、K 没有键；C 只有 ic；L 有 ic sat；V 只有 amp f ph；D 有 vf ron；S、T 有 gate ron vf；
 //!   M 有 gate ron vf rd coss single；GATE 有 period on off），不认识的键、重复的键、多余的不带 = 的 token 都报错
 //!   （`ron = 0.16` 等号两边不能有空格）。
 //! - 元件名（含 M 拆出的 `名字.ch` / `名字.d` / `名字.coss`）、门极名、`.probe` 名各自不能重名；
@@ -163,6 +165,63 @@ pub struct Elem {
     pub v: f64,
 }
 
+/// 会饱和的电感：磁链是电流的分段线性函数，正负对称。状态量是 ψ = 磁链 / 初始电感（没饱和时就等于电流），
+/// 电流由当前那一段的直线算出来；ψ 越过拐点时换段，和开关动作一样是一次事件。
+#[derive(Clone, Debug)]
+pub struct Sat {
+    pub name: String,
+    pub l0: f64,
+    /// 电流在 z 里的下标；ψ 在 z 里是下一个
+    br: usize,
+    /// ψ 在状态向量里的下标
+    x: usize,
+    /// 各拐点：(电流, ψ, 过了它以后的增量电感 / l0)
+    pub knees: Vec<(f64, f64, f64)>,
+    /// 第一个拐点的位号；每个拐点占两位，先正后负
+    bit0: usize,
+}
+
+impl Sat {
+    /// 开关组合里它在哪一段：(方向, 过了几个拐点)
+    fn seg(&self, bits: Bits) -> (f64, usize) {
+        let count = |o: usize| (0..self.knees.len()).filter(|k| bits >> (self.bit0 + 2 * k + o) & 1 == 1).count();
+        let (p, m) = (count(0), count(1));
+        if p > 0 { (1.0, p) } else { (-1.0, m) }
+    }
+    /// 电流 → ψ
+    fn psi(&self, i: f64) -> f64 {
+        let last = self.knees.iter().rev().find(|k| i.abs() > k.0);
+        last.map_or(i, |&(i0, p0, s)| i.signum() * (p0 + s * (i.abs() - i0)))
+    }
+    /// 状态 x 下的电流，直接由 ψ 换算：换到电流被切断的开关组合时，电流那一行已经是 0 了
+    pub fn current(&self, x: &[f64]) -> f64 {
+        let psi = x[self.x];
+        let last = self.knees.iter().rev().find(|k| psi.abs() > k.1);
+        last.map_or(psi, |&(i0, p0, s)| psi.signum() * (i0 + (psi.abs() - p0) / s))
+    }
+    /// 状态 x 下的储能 ∫i·dλ
+    pub fn energy(&self, x: &[f64]) -> f64 {
+        let i = self.current(x).abs();
+        let (mut w, mut s, mut from) = (0.0, 1.0, 0.0);
+        for &(ik, _, sk) in &self.knees {
+            if i <= ik {
+                break;
+            }
+            w += 0.5 * self.l0 * s * (ik * ik - from * from);
+            (s, from) = (sk, ik);
+        }
+        w + 0.5 * self.l0 * s * (i * i - from * from)
+    }
+}
+
+/// 一个拐点的判据：sign·x[x] − level > 0 就是过了
+#[derive(Clone, Copy, Debug)]
+pub struct Knee {
+    pub x: usize,
+    pub sign: f64,
+    pub level: f64,
+}
+
 /// 网表里的一个元件原样（MOSFET 不拆），画电路图用
 #[derive(Clone, Debug)]
 pub struct Part {
@@ -214,6 +273,9 @@ pub struct Circuit {
     pub mosfets: Vec<Mosfet>,
     pub probes: Vec<Probe>,
     pub elems: Vec<Elem>,
+    pub sats: Vec<Sat>,
+    /// 各饱和电感的拐点，第 j 个对应开关组合的第 switches.len() + j 位
+    pub knees: Vec<Knee>,
     pub parts: Vec<Part>,
     pub watch: Vec<usize>,
     pub period: Option<f64>,
@@ -271,7 +333,8 @@ fn is_gnd(s: &str) -> bool {
 /// 各元件类型允许的键
 fn allowed_keys(kw: &str) -> &'static [&'static str] {
     match kw {
-        "C" | "L" => &["ic"],
+        "C" => &["ic"],
+        "L" => &["ic", "sat"],
         "V" => &["amp", "f", "ph"],
         "D" => &["vf", "ron"],
         "S" | "T" => &["gate", "ron", "vf"],
@@ -313,7 +376,7 @@ fn kv(tok: &[&str], allowed: &[&str]) -> Result<HashMap<String, String>, String>
 enum Raw {
     R(String, String, String, f64),
     C(String, String, String, f64, Option<f64>),
-    L(String, String, String, f64, f64),
+    L(String, String, String, f64, f64, Vec<(f64, f64)>), // 最后：拐点 (电流, 过了以后的电感)
     V(String, String, String, f64, Option<(f64, f64, f64)>), // 交流：(amp, f, ph 弧度)
     Sw(String, String, String, f64, f64, Option<String>), // name a b ron vf gate(None=二极管)
     T(String, String, String, f64, f64, String), // 晶闸管：name a k ron vf gate
@@ -397,7 +460,18 @@ impl Circuit {
                     raws.push(match kw.as_str() {
                         "R" => Raw::R(nm, a, b, v),
                         "C" => Raw::C(nm, a, b, v, ic),
-                        "L" => Raw::L(nm, a, b, v, ic.unwrap_or(0.0)),
+                        "L" => {
+                            let mut sat: Vec<(f64, f64)> = vec![];
+                            for t in o.get("sat").iter().flat_map(|s| s.split(',')) {
+                                let (i, l) = t.split_once(':').ok_or_else(|| errn(&tr!("sat= 要写成 电流:电感,电流:电感…，例如 sat=8:50u,12:5u", "write sat= as CURRENT:INDUCTANCE,CURRENT:INDUCTANCE,... for example sat=8:50u,12:5u")))?;
+                                let (i, l) = (num(i)?, num(l)?);
+                                if !(v > 0.0 && l > 0.0 && i > sat.last().map_or(0.0, |p| p.0)) {
+                                    return Err(errn(&tr!("sat= 的电流要大于 0 并逐个增大，电感都要大于 0", "in sat= the currents must be positive and increasing, and all inductances positive")));
+                                }
+                                sat.push((i, l));
+                            }
+                            Raw::L(nm, a, b, v, ic.unwrap_or(0.0), sat)
+                        }
                         _ => Raw::V(nm, a, b, v, ac),
                     });
                 }
@@ -572,16 +646,21 @@ impl Circuit {
             ic: Option<f64>,
             ac: Option<(f64, f64, f64)>,
             fire: Option<String>,
+            sat: Vec<(f64, f64)>,
         }
         let mut bs: Vec<B> = vec![];
         for r in &raws {
             let mk = |kind, name: &str, a, b, v, vf, gate: Option<String>, ic| B {
-                kind, name: name.to_string(), a, b, v, vf, gate, turns: vec![], wn: vec![], ic, ac: None, fire: None,
+                kind, name: name.to_string(), a, b, v, vf, gate, turns: vec![], wn: vec![], ic, ac: None, fire: None, sat: vec![],
             };
             match r {
                 Raw::R(n, a, b, v) => bs.push(mk('R', n, node(a), node(b), *v, 0.0, None, None)),
                 Raw::C(n, a, b, v, ic) => bs.push(mk('C', n, node(a), node(b), *v, 0.0, None, *ic)),
-                Raw::L(n, a, b, v, ic) => bs.push(mk('L', n, node(a), node(b), *v, 0.0, None, Some(*ic))),
+                Raw::L(n, a, b, v, ic, sat) => {
+                    let mut b = mk('L', n, node(a), node(b), *v, 0.0, None, Some(*ic));
+                    b.sat = sat.clone();
+                    bs.push(b);
+                }
                 Raw::V(n, a, b, v, ac) => {
                     let mut b = mk('V', n, node(a), node(b), *v, 0.0, None, None);
                     b.ac = *ac;
@@ -609,6 +688,7 @@ impl Circuit {
         let mut br_of: Vec<Vec<usize>> = vec![];
         for b in &bs {
             let cnt = match b.kind {
+                'L' if !b.sat.is_empty() => 2, // 电流、ψ
                 'L' | 'V' | 'S' => 1,
                 'K' => b.turns.len(),
                 _ => 0,
@@ -624,6 +704,7 @@ impl Circuit {
         let mut bv = DMat::zeros(n, nu);
         let mut n_ac = 0;
         let mut switches = vec![];
+        let mut sats: Vec<Sat> = vec![];
         let mut cons_rows: Vec<usize> = vec![]; // 只含节点电压的约束行（V 源、变压器电压比）
         let mut cons_cols: Vec<usize> = vec![]; // 约束电流（V 源电流、绕组电流）
         let mut at_rows: Vec<usize> = vec![]; // 安匝行
@@ -677,6 +758,17 @@ impl Circuit {
                         if let Some(c) = vi(bb) { m.add(row, c, -k); }
                     };
                     match b.kind {
+                        'L' if !b.sat.is_empty() => {
+                            // l0·dψ/dt = v；电流那一行随所在的段变，由 mode_leak 填
+                            e.set(r + 1, r + 1, b.v);
+                            vab(r + 1, 1.0, &mut m);
+                            let mut knees: Vec<(f64, f64, f64)> = vec![];
+                            for &(i, l) in &b.sat {
+                                let p = knees.last().map_or(i, |&(i0, p0, s)| p0 + s * (i - i0));
+                                knees.push((i, p, l / b.v));
+                            }
+                            sats.push(Sat { name: b.name.clone(), l0: b.v, br: r, x: 0, knees, bit0: 0 });
+                        }
                         'L' => {
                             e.set(r, r, b.v);
                             vab(r, 1.0, &mut m);
@@ -704,6 +796,9 @@ impl Circuit {
                         }
                     }
                     probes.push(pz(format!("i({})", b.name), vec![(r, 1.0)]));
+                    if !b.sat.is_empty() {
+                        probes.push(pz(format!("flux({})", b.name), vec![(r + 1, b.v)]));
+                    }
                 }
                 'K' => {
                     let brs = &br_of[bi];
@@ -737,6 +832,10 @@ impl Circuit {
                 let what = crate::lang::pick(zh, en);
                 return Err(tr!("网表里有 {n} 个{what}，最多 {MAX_BITS} 个（M 算两个开关：沟道和体二极管；D、S、T 各算一个）", "the netlist has {n} {what}; the limit is {MAX_BITS} (an M counts as two switches, its channel and its body diode; a D, an S or a T counts as one)"));
             }
+        }
+        let nk: usize = sats.iter().map(|s| 2 * s.knees.len()).sum();
+        if switches.len() + nk > MAX_BITS {
+            return Err(tr!("开关 {} 个加上饱和电感的拐点（每个占两位，共 {nk} 位）超过上限 {MAX_BITS}", "{} switches plus the saturation points of the inductors (two each, {nk} in total) exceed the limit of {MAX_BITS}", switches.len()));
         }
         // MOSFET 组
         let sw_idx: HashMap<String, usize> = switches.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
@@ -863,6 +962,15 @@ impl Circuit {
             return Err(tr!("内部错误：方程数和未知量数对不上（{}/{}，{}/{}）", "internal error: equation and unknown counts do not match ({}/{}, {}/{})", a_rows.len(), a_idx.len(), rows2.len(), cons_cols.len()));
         }
         let nd = d_idx.len();
+        let mut knees = vec![];
+        for s in &mut sats {
+            s.x = d_idx.iter().position(|&d| d == s.br + 1).expect("the flux of a saturable inductor is a state");
+            s.bit0 = switches.len() + knees.len();
+            for &(_, level, _) in &s.knees {
+                knees.extend([1.0, -1.0].map(|sign| Knee { x: s.x, sign, level }));
+            }
+        }
+        let sat_at = |br: usize| sats.iter().find(|s| s.br == br);
         // 初始状态
         let mut x0 = vec![0.0; nd + nu];
         x0[nd] = 1.0;
@@ -884,6 +992,10 @@ impl Circuit {
                 let bi = bs.iter().position(|b| b.kind == 'L' && b.name == nm)
                     .ok_or_else(|| tr!("第 {ln} 行：.ic {k}：{nm} 不是电感（.ic 的 i() 只接受电感电流）", "line {ln}: .ic {k}: {nm} is not an inductor (i() in .ic only accepts inductor currents)"))?;
                 let r = br_of[bi][0];
+                if let Some(s) = sat_at(r) {
+                    x0[s.x] = s.psi(*v);
+                    continue;
+                }
                 let kk = d_idx.iter().position(|&d| d == r).ok_or_else(|| tr!("第 {ln} 行：.ic {k}：内部错误，电感电流不是状态", "line {ln}: .ic {k}: internal error, the inductor current is not a state"))?;
                 x0[kk] = *v;
             } else {
@@ -903,6 +1015,9 @@ impl Circuit {
             }
             if b.kind == 'L' {
                 let r = br_of[bs.iter().position(|x| std::ptr::eq(x, b)).unwrap()][0];
+                if let (Some(s), Some(v)) = (sat_at(r), b.ic) {
+                    if v != 0.0 { x0[s.x] = s.psi(v); }
+                }
                 if let (Some(kk), Some(v)) = (d_idx.iter().position(|&d| d == r), b.ic) {
                     if v != 0.0 { x0[kk] = v; }
                 }
@@ -963,7 +1078,7 @@ impl Circuit {
             }
         }
         Ok(Circuit {
-            title, nodes, n, nd, nu, omega, switches, gates, mosfets, probes, elems, parts: vec![], watch, period, x0, notes,
+            title, nodes, n, nd, nu, omega, switches, gates, mosfets, probes, elems, sats, knees, parts: vec![], watch, period, x0, notes,
             e: t.transpose().matmul(&e).matmul(&t), m0: m, b0: bv, t, d_idx, a_idx, a_rows, rows2, c_idx: cons_cols, nr: r, crows: cons_rows,
         })
     }
@@ -997,6 +1112,14 @@ impl Circuit {
                 }
                 m.set(r, r, -1.0);
             }
+        }
+        for s in &self.sats {
+            // 0 = ψ − s·i − c：当前这一段的直线
+            let (sign, k) = s.seg(bits);
+            let (i0, p0, slope) = if k == 0 { (0.0, 0.0, 1.0) } else { s.knees[k - 1] };
+            m.set(s.br, s.br + 1, 1.0);
+            m.set(s.br, s.br, -slope);
+            b.set(s.br, 0, -sign * (p0 - slope * i0));
         }
         let tt = self.t.transpose();
         let mt = tt.matmul(&m).matmul(&self.t);
@@ -1111,7 +1234,16 @@ impl Circuit {
             let k = solve(&s, &rr).ok_or_else(|| tr!("开关组合 [{}] 下方程奇异（高阶指数或节点悬空）", "equations are singular for switch state [{}] (high-index problem or floating node)", self.describe_bits(bits)))?;
             // 进入这个开关组合时把状态投影到约束面上（按 E 加权最小改动 = 磁链 / 电荷守恒）：
             // x ← x − E⁻¹C_xᵀ (C_x E⁻¹ C_xᵀ)⁻¹ C [x;1]
-            let ginv_ct = g.transpose(); // E⁻ᵀ C_xᵀ = E⁻¹ C_xᵀ（E 对称）
+            let mut ginv_ct = g.transpose(); // E⁻ᵀ C_xᵀ = E⁻¹ C_xᵀ（E 对称）
+            // 饱和电感的约束系数是 1/s（i = ψ/s），电压冲量仍按 1 进磁链：乘回 s
+            for s in &self.sats {
+                let (_, k) = s.seg(bits);
+                if k > 0 {
+                    for j in 0..ginv_ct.c {
+                        ginv_ct.set(s.x, j, ginv_ct.at(s.x, j) * s.knees[k - 1].2);
+                    }
+                }
+            }
             let mmat = cx.matmul(&ginv_ct);
             let lam = solve(&mmat, &c).ok_or_else(|| tr!("约束投影奇异", "constraint projection is singular"))?; // k × (nd+1)
             let corr = ginv_ct.matmul(&lam); // nd × (nd+nu)
@@ -1200,7 +1332,19 @@ impl Circuit {
     }
 
     pub fn describe_bits(&self, bits: Bits) -> String {
-        self.switches.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1).map(|(_, s)| s.name.as_str()).collect::<Vec<_>>().join(",")
+        let mut on: Vec<String> = self.switches.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1).map(|(_, s)| s.name.clone()).collect();
+        for s in &self.sats {
+            let (sign, k) = s.seg(bits);
+            if k > 0 {
+                on.push(format!("{}:sat{}{k}", s.name, if sign > 0.0 { '+' } else { '-' }));
+            }
+        }
+        on.join(",")
+    }
+
+    /// 状态 x 下电感 el 的储能；不饱和的按它的电流 i 算
+    pub fn inductor_energy(&self, el: &Elem, i: f64, x: &[f64]) -> f64 {
+        self.sats.iter().find(|s| s.name == el.name).map_or(0.5 * el.v * i * i, |s| s.energy(x))
     }
 
     pub fn probe_index(&self, name: &str) -> Option<usize> {

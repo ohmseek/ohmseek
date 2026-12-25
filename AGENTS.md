@@ -61,6 +61,7 @@ One element per line. The first word is the type and the second is the name, so 
 | `V name + - offset amp=325 f=50 ph=0` | Sine source, `ph` in degrees; `amp` is the peak value |
 | `R name a b value` | Resistor, not 0 |
 | `L name a b value ic=0` | Inductor; `ic` optional |
+| `L name a b value sat=8:50u,12:5u ic=0` | Inductor that saturates: the incremental inductance is `value` up to 8 A, 50 uH above 8 A and 5 uH above 12 A, the same for negative current. Adds the signal `flux(name)`, the flux linkage in Wb |
 | `C name a b value ic=0` | Capacitor; `ic` optional and only allowed when one end is grounded |
 | `D name anode cathode vf=0.7 ron=10m` | Diode: `vf` in series with `ron` when on, open when off |
 | `S name a b gate=G ron=1m vf=0` | Bidirectional switch |
@@ -79,6 +80,7 @@ One element per line. The first word is the type and the second is the name, so 
 - Comments start with `*` or `#`, or follow `;` on a line.
 - There is no `.subckt`, `.model`, `.param`, `.tran`, or coupled-inductor statement. Work out expressions yourself and write numbers.
 - Give both switches of a half bridge a dead time, and give each a body diode (`M`) so the inductor current always has a path. Do not put voltage sources in parallel.
+- Saturating core: put the saturating `L` across one winding of the `K` transformer as its magnetizing inductance. To follow a measured or data-sheet curve, pick points `(i_k, flux_k)` on it, with `i = H*le/N` and `flux = N*Ae*B`; the inductance after point k is `(flux_k+1 - flux_k)/(i_k+1 - i_k)`. Place points closer together around the knee; each one counts as two switches in the limit of 128. Flux density is `flux(name)/(N*Ae)`.
 - Thyristor bridges: in a six-pulse bridge the upper and the lower thyristor of a pair must be gated together, so use pulses wider than 60 degrees or double pulses; with single narrow pulses the current never starts. Put the line inductance in series with the source to get commutation overlap.
 
 ### Reading the results
@@ -291,7 +293,7 @@ Low-priority background processes are fine: on CPUs with performance and efficie
 
 ## Limits to tell the user about
 
-- Switches are ideal apart from resistance, forward voltage and a fixed Coss. There is no nonlinear Coss, reverse recovery or core saturation, and switching loss is not calculated. Conduction loss can be computed from the waveforms; do not present it as total efficiency.
+- Switches are ideal apart from resistance, forward voltage and a fixed Coss. There is no nonlinear Coss, reverse recovery or core loss, and switching loss is not calculated. Saturation is available for inductors (`sat=`), without hysteresis. Conduction loss can be computed from the waveforms; do not present it as total efficiency.
 - At most 128 switches in one netlist: an `M` counts as two (channel and body diode), a `D`, an `S` or a `T` as one. Large multilevel converters run slowly, because every new combination of switch states needs its own matrices; use fewer cells per arm if possible.
 - An open switch is a perfect open circuit. The one exception: when a switch state leaves part of the circuit connected to nothing, for example all four switches of a four-switch buck-boost off at zero current, every open switch gets 1 megohm in that state so the floating voltages are defined.
 - C code runs at its sampling instants with no execution time, interrupts or ADC quantization unless the code models them.

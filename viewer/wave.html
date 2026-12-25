@@ -169,7 +169,7 @@ function unitsOf() {
     const terms = q[2].replace(/;.*/, "").match(/\b[vi]\(/gi) || [], k = new Set(terms.map(x => x[0].toLowerCase()));
     m.set(q[1], k.size === 1 ? (k.has("v") ? "V" : "A") : "");
   }
-  return n => /^v\(/.test(n) ? "V" : /^i\(/.test(n) ? "A" : m.get(n) ?? "";
+  return n => /^v\(/.test(n) ? "V" : /^i\(/.test(n) ? "A" : /^flux\(/.test(n) ? "Wb" : m.get(n) ?? "";
 }
 // C 变量在代码里的行号：先找算出它的行（//=），再找采样它的行（//<），最后是登记表里写它名字的那行
 function varLines(text, names) {
