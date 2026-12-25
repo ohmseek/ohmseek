@@ -23,7 +23,6 @@ M  QC1  bus c  gate=CH ron=20m vf=0.8 rd=10m coss=300p
 M  QC2  c m    gate=CL ron=20m vf=0.8 rd=10m coss=300p
 C  Cbus bus m  1000u
 R  RL   bus m  49
-R  Rg   m 0    1meg
 .probe ea = v(a0)
 .probe eb = v(b0)
 .probe ia = i(La)

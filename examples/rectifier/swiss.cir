@@ -37,7 +37,6 @@ L  L1   s1 op  300u
 L  L2   on s2  300u
 C  Co   op on  100u
 R  RL   op on  21.33
-R  Rg   z 0    1meg
 C  Cp   x z    10n
 C  Cn   z y    10n
 .probe ea = v(a0)

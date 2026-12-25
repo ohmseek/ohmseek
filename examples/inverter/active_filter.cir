@@ -20,7 +20,6 @@ D  D3   0 rp   vf=0.8 ron=10m
 D  D4   rm 0   vf=0.8 ron=10m
 L  Ldc  rp y   200m
 R  RL   y rm   21
-R  Rg   rm 0   1meg
 .probe Vg = v(g)
 .probe iload = i(D1) - i(D2)
 .probe iF = i(L1)

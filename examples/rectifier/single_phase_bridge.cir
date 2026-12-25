@@ -8,7 +8,6 @@ D  D1   l p    vf=0.8 ron=10m
 D  D2   0 l    vf=0.8 ron=10m
 D  D3   n p    vf=0.8 ron=10m
 D  D4   0 n    vf=0.8 ron=10m
-C  Cy   n 0    1n
 L  L1   p vo   50m
 C  Co   vo 0   470u
 R  RL   vo 0   20

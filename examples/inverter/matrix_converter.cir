@@ -26,13 +26,10 @@ S  Sbw  b w  gate=GBW ron=20m
 S  Scw  c w  gate=GCW ron=20m
 L  Lu   u u1 5m
 R  Ru   u1 nn 10
-R  Rgu  u 0 1meg
 L  Lv   v v1 5m
 R  Rv   v1 nn 10
-R  Rgv  v 0 1meg
 L  Lw   w w1 5m
 R  Rw   w1 nn 10
-R  Rgw  w 0 1meg
 .probe ea = v(a)
 .probe eb = v(b)
 .probe Vuv = v(u,v)

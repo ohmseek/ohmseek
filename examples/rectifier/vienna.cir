@@ -27,7 +27,6 @@ M  Qc2  mid xc gate=GC ron=20m vf=0.8 rd=10m coss=200p
 C  C1   bus mid 1000u
 C  C2   mid m  1000u
 R  RL   bus m  64
-R  Rg   mid 0  1meg
 .probe ea = v(a0)
 .probe eb = v(b0)
 .probe ia = i(La)

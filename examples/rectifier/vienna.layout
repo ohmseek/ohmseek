@@ -1,59 +1,59 @@
 # 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
-at Va 2 22 v
-at Vb 10 22 v
-at Vc 18 22 v
-at La 25 8 h
-at Lb 25 13 h
-at Lc 25 18 h
-at Da1 31 4 -v
-at Da2 31 26 -v
-at Qa1 37 8 h
-at Qa2 42 8 -h
-at Db1 46 4 -v
-at Db2 46 26 -v
-at Qb1 52 13 h
-at Qb2 57 13 -h
-at Dc1 61 4 -v
-at Dc2 61 26 -v
-at Qc1 67 18 h
-at Qc2 72 18 -h
-at Rg 79 26 v
-at C1 87 10 v
-at C2 87 26 v
-at RL 93 16 v
-wire bus 31,1 93,1
+at Va 4 8 -h
+at Vb 4 13 -h
+at Vc 4 18 -h
+wire 0 2,8 0,8 0,18 2,18
+wire 0 0,13 2,13
+wire a0 6,8 8,8
+wire b0 6,13 8,13
+wire c0 6,18 8,18
+at La 10 8 h
+at Lb 10 13 h
+at Lc 10 18 h
+at Da1 16 4 -v
+at Da2 16 26 -v
+at Qa1 22 8 h
+at Qa2 27 8 -h
+at Db1 31 4 -v
+at Db2 31 26 -v
+at Qb1 37 13 h
+at Qb2 42 13 -h
+at Dc1 46 4 -v
+at Dc2 46 26 -v
+at Qc1 52 18 h
+at Qc2 57 18 -h
+at C1 72 10 v
+at C2 72 26 v
+at RL 78 16 v
+wire bus 16,1 78,1
+wire bus 16,2 16,1
 wire bus 31,2 31,1
 wire bus 46,2 46,1
-wire bus 61,2 61,1
-wire bus 87,8 87,1
-wire bus 93,14 93,1
-wire m 31,30 93,30
+wire bus 72,8 72,1
+wire bus 78,14 78,1
+wire m 16,30 78,30
+wire m 16,28 16,30
 wire m 31,28 31,30
 wire m 46,28 46,30
-wire m 61,28 61,30
-wire m 87,28 87,30
-wire m 93,18 93,30
-wire a0 2,20 2,8 23,8
-wire a 27,8 31,8
-wire a 31,8 35,8
-wire a 31,6 31,8
-wire a 31,8 31,24
-wire xa 39,8 40,8
-wire mid 44,8 44,21
-wire b0 10,20 10,13 23,13
-wire b 27,13 46,13
-wire b 46,13 50,13
-wire b 46,6 46,13
-wire b 46,13 46,24
-wire xb 54,13 55,13
-wire mid 59,13 59,21
-wire c0 18,20 18,18 23,18
-wire c 27,18 61,18
-wire c 61,18 65,18
-wire c 61,6 61,18
-wire c 61,18 61,24
-wire xc 69,18 70,18
-wire mid 74,18 74,21
-wire mid 44,21 87,21
-wire mid 87,12 87,24
-wire mid 79,21 79,24
+wire m 72,28 72,30
+wire m 78,18 78,30
+wire a 12,8 16,8
+wire a 16,8 20,8
+wire a 16,6 16,8
+wire a 16,8 16,24
+wire xa 24,8 25,8
+wire mid 29,8 29,21
+wire b 12,13 31,13
+wire b 31,13 35,13
+wire b 31,6 31,13
+wire b 31,13 31,24
+wire xb 39,13 40,13
+wire mid 44,13 44,21
+wire c 12,18 46,18
+wire c 46,18 50,18
+wire c 46,6 46,18
+wire c 46,18 46,24
+wire xc 54,18 55,18
+wire mid 59,18 59,21
+wire mid 29,21 72,21
+wire mid 72,12 72,24

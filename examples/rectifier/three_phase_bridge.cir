@@ -17,7 +17,6 @@ D  D5   c p    vf=0.8 ron=10m
 D  D2   m c    vf=0.8 ron=10m
 L  Ldc  p q    10m
 R  RL   q m    20
-R  Rg   m 0    1meg
 .probe ia = i(La)
 .probe ib = i(Lb)
 .probe ic = i(Lc)
