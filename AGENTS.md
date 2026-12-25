@@ -140,7 +140,46 @@ Two things to get right in a closed loop:
 - Sampling an output that still has switching ripple makes the reading beat slowly when the switching frequency changes. Put a small RC filter in the netlist and sample behind it, as `examples/llc_closed.cir` does.
 - Check the whole run, not only its end: start-up overshoot, whether the loop had settled before the load step, and whether it is still oscillating afterwards. Tell the user the start-up peak along with the regulation numbers.
 
-What it cannot do: gates with different PWM frequencies in one run, control code that runs at a mid-period instant with `fs` 0 (use a fixed `fs`), or actions between control steps such as a peak-current comparator. Tell the user so instead of forcing it.
+What it cannot do: gates with different PWM frequencies in one run, or control code that runs at a mid-period instant with `fs` 0 (use a fixed `fs`). Tell the user so instead of forcing it.
+
+### Comparators: peak current, hysteresis, constant on-time, critical conduction
+
+`pwm->cmp[0..7]` are comparators that watch a signal continuously, also between control steps. The instant of crossing is solved exactly. Write only the fields you need; the others are 0. Like the gates, they take effect at the start of the next PWM period.
+
+| `action` | Effect |
+|---|---|
+| `OHMSEEK_CMP_OFF` | Watches while `gate` conducts; ends that pulse |
+| `OHMSEEK_CMP_SWAP` | The same, and `other` turns on `dead` seconds later, then turns off at its programmed instant |
+| `OHMSEEK_CMP_RESTART` | Watches after the pulse of `gate` in this period has ended; starts the next PWM period at once. If it never trips, the period ends as set by `pwm->freq`, which is then the lowest frequency |
+
+- `in` is the index of the signal in `in[]`. It trips above the threshold, or below it with `below = 1`. The threshold is `level + slope * (seconds since gate last switched)`.
+- `blank`: ignore the signal for this many seconds after `gate` switches. `delay`: seconds from trip to action.
+- It trips whenever the signal is on that side, not only at a crossing. A switching spike needs `blank`.
+- `pwm->last_period` holds the actual length of the period that just ended, in seconds; `1/last_period` is the switching frequency when it varies.
+
+`gate[0]` is the high side and `gate[1]` the low side below; `in[0]` is the inductor current.
+
+```
+/* Peak current at 200 kHz with slope compensation. duty is the maximum duty: keep it below 1 so there is dead time */
+pwm->freq = 200e3;
+ohmseek_leg(pwm, 0, 1, 0.9, 0.0, 50e-9);
+pwm->cmp[0] = (ohmseek_cmp){ .action = OHMSEEK_CMP_SWAP, .in = 0, .gate = 0, .other = 1,
+                             .level = ipk, .slope = -se, .blank = 200e-9, .dead = 50e-9 };
+
+/* Hysteresis between lo and hi: the comparator above with .level = hi, .slope = 0, and one that restarts at lo.
+   pwm->freq is now only the lowest frequency, so choose it well below the expected one */
+pwm->cmp[1] = (ohmseek_cmp){ .action = OHMSEEK_CMP_RESTART, .in = 0, .below = 1, .gate = 0, .level = lo };
+
+/* Constant on-time ton: a new pulse when the signal falls to the valley. blank is the minimum off-time */
+pwm->freq = 20e3;                                   /* lowest frequency */
+ohmseek_leg(pwm, 0, 1, (ton + 50e-9) * pwm->freq, 0.0, 50e-9);
+pwm->cmp[0] = (ohmseek_cmp){ .action = OHMSEEK_CMP_RESTART, .in = 0, .below = 1, .gate = 0,
+                             .level = valley, .blank = 200e-9 };
+```
+
+Critical conduction is constant on-time with the inductor current as the signal and a small positive `level`, for example 10 mA: with a diode rectifier the current stops at 0 and never goes below it. To stop reverse current in a synchronous rectifier, use `OHMSEEK_CMP_OFF` on its gate with `below = 1` and `level = 0`.
+
+Peak-current control above 50 % duty oscillates at half the switching frequency without slope compensation; half the downslope of the inductor current is the usual starting value.
 
 ### Example: buck, 12 V to 5 V, with a voltage loop and a current loop in C
 

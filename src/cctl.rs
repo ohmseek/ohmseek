@@ -20,6 +20,8 @@ use std::process::Command;
 pub const MAX_GATES: usize = 16;
 /// 每个门极一个周期里除 gate[k] 外还能再加几个脉冲（OHMSEEK_MAX_EXTRA）
 pub const MAX_EXTRA: usize = 3;
+/// 比较器个数（OHMSEEK_MAX_CMPS）
+pub const MAX_CMPS: usize = 8;
 const MAX_INPUTS: usize = 64;
 
 /// 一个门极在一个 PWM 周期里的导通区间，按周期的比例（ohmseek_pulse）
@@ -30,6 +32,27 @@ pub struct Pulse {
     pub off: f64,
 }
 
+/// 比较器的动作（OHMSEEK_CMP_*）
+pub const CMP_OFF: i32 = 1;
+pub const CMP_SWAP: i32 = 2;
+pub const CMP_RESTART: i32 = 3;
+
+/// 一个比较器（ohmseek_cmp）
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CmpCfg {
+    pub action: i32,
+    pub input: i32,
+    pub below: i32,
+    pub gate: i32,
+    pub other: i32,
+    pub level: f64,
+    pub slope: f64,
+    pub blank: f64,
+    pub delay: f64,
+    pub dead: f64,
+}
+
 /// 第 2 版的输出（ohmseek_pwm）
 #[repr(C)]
 #[derive(Clone, Debug, Default)]
@@ -38,6 +61,9 @@ pub struct Pwm {
     pub off: i32,
     pub gate: [Pulse; MAX_GATES],
     pub extra: [[Pulse; MAX_EXTRA]; MAX_GATES],
+    pub cmp: [CmpCfg; MAX_CMPS],
+    /// 程序写给 C 代码看的：刚结束的那个 PWM 周期实际多长（秒）
+    pub last_period: f64,
 }
 
 /// CSV 里的数：float 变量按 f32 的最短写法，double 按 f64 的

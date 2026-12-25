@@ -17,6 +17,8 @@ pub trait Controller {
     fn next_sample(&self) -> i64;
     /// 采样时刻调用
     fn step(&mut self, sim: &mut Sim) -> Result<(), String>;
+    /// 比较器 k（`Sim::cmps` 的下标）触发时调用，仿真停在触发的那个刻度。不设比较器的控制器用不到
+    fn trip(&mut self, _sim: &mut Sim, _k: usize) {}
 }
 
 /// 带控制器跑到 t_end（刻度）
@@ -26,13 +28,17 @@ pub fn run_controlled<C: Controller + ?Sized>(sim: &mut Sim, ctl: &mut C, end: i
     }
     loop {
         let ts = ctl.next_sample();
-        if ts > end {
-            return sim.run_until_tk(end);
-        }
         if ts < sim.s.tk {
             return Err(tr!("控制器采样刻度 {ts} 早于当前刻度 {}（next_sample 没往前走）", "controller sample tick {ts} is before the current tick {} (next_sample did not advance)", sim.s.tk));
         }
-        sim.run_until_tk(ts)?;
+        sim.run_until_tk(ts.min(end))?;
+        if let Some(k) = sim.tripped.take() {
+            ctl.trip(sim, k); // 可能把下一次 step 提前，重新看
+            continue;
+        }
+        if ts > end {
+            return Ok(());
+        }
         let before = sim.s.tk;
         ctl.step(sim)?;
         if ctl.next_sample() <= before {

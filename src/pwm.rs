@@ -8,13 +8,15 @@
 //!   进中断时采样，C 代码把频率和每个门极的开关时刻写进 `ohmseek_pwm`；
 //! - 新值在下一个 PWM 周期开始时一起生效（影子寄存器，计数到零装载）。同一时刻先装载、后进中断；
 //! - `off = 1` 立刻关掉所有门极（封波），定时器照走；`off` 回到 0 后，从下一个 PWM 周期开始恢复；
+//! - 比较器（`pwm->cmp`）在两次中断之间也盯着信号，触发的时刻由仿真内核精确求出（`Sim::cmps`），这里做动作：
+//!   结束一个脉冲、结束并换另一只管子开通、立刻开始下一个 PWM 周期。配置也在 PWM 周期开始时装载；
 //! - t = 0 先进一次中断，第一个 PWM 周期不发波，只用它给出的频率定周期长短。
 
-use crate::cctl::{num, CtlLib, Pulse, Pwm};
+use crate::cctl::{num, CmpCfg, CtlLib, Pulse, Pwm, CMP_OFF, CMP_RESTART, CMP_SWAP};
 use crate::circuit::Circuit;
 use crate::ctl::Controller;
 use crate::numfmt::push_sci;
-use crate::sim::{from_ticks, to_ticks, Sim};
+use crate::sim::{from_ticks, to_ticks, Cmp, Sim};
 use std::fmt::Write as _;
 
 const F_MAX: f64 = 50e6;
@@ -43,6 +45,22 @@ fn intervals<'a>(pulses: impl Iterator<Item = &'a Pulse>, n: i64) -> Vec<(i64, i
     out
 }
 
+/// 比较器触发了、还没到动作时刻（delay）的
+struct Pending {
+    at: i64,
+    slot: usize,
+    cfg: CmpCfg,
+    /// 触发时 gate 上次翻转的刻度：动作前它又翻转过，说明已经不是那个脉冲了
+    edge: i64,
+}
+
+/// 被提前结束的脉冲原本要跨到下个周期：下个周期开头那一截不能再开，换上的管子接着开
+struct Carry {
+    gate: usize,
+    /// SWAP：另一只管子（C 代码里的下标）和它开通的刻度
+    other: Option<(usize, i64)>,
+}
+
 pub struct PwmCtl<'l> {
     lib: &'l CtlLib,
     probes: Vec<usize>,
@@ -53,6 +71,12 @@ pub struct PwmCtl<'l> {
     next_pwm: i64,
     started: bool,
     shadow: Pwm,
+    /// 这个 PWM 周期从哪个刻度开始
+    period_start: i64,
+    /// 本周期在用的比较器（槽号, 配置），和 `Sim::cmps` 一一对应
+    live: Vec<(usize, CmpCfg)>,
+    pending: Vec<Pending>,
+    carry: Vec<Carry>,
     /// 每次控制计算一行：t_s、输入、登记表变量
     pub csv: String,
     pub steps: usize,
@@ -82,7 +106,7 @@ impl<'l> PwmCtl<'l> {
             csv.push_str(n);
         }
         csv.push('\n');
-        Ok(PwmCtl { lib, probes, gates, isr, next_isr: if isr > 0 { 0 } else { i64::MAX }, next_pwm: 0, started: false, shadow: Pwm::default(), csv, steps: 0 })
+        Ok(PwmCtl { lib, probes, gates, isr, next_isr: if isr > 0 { 0 } else { i64::MAX }, next_pwm: 0, started: false, shadow: Pwm::default(), period_start: 0, live: vec![], pending: vec![], carry: vec![], csv, steps: 0 })
     }
 
     fn period(&self) -> i64 {
@@ -112,7 +136,16 @@ impl<'l> PwmCtl<'l> {
                 }
             }
         }
+        for (k, c) in p.cmp.iter().enumerate().filter(|(_, c)| c.action != 0) {
+            if let Some(m) = self.cmp_mistake(c) {
+                return Err(bad(tr!("比较器 cmp[{k}] 的 {m}", "a bad comparator cmp[{k}]: {m}")));
+            }
+        }
         if p.off == 1 {
+            sim.cmps.clear();
+            self.live.clear();
+            self.pending.clear();
+            self.carry.clear();
             for &g in &self.gates {
                 sim.cancel_from(g, tk);
                 sim.schedule(g, tk, false);
@@ -137,12 +170,100 @@ impl<'l> PwmCtl<'l> {
         Ok(())
     }
 
+    /// 比较器配置写错了哪一项
+    fn cmp_mistake(&self, c: &CmpCfg) -> Option<String> {
+        let (ni, ng) = (self.probes.len(), self.gates.len());
+        let idx = |v: i32, n: usize| (0..n as i32).contains(&v);
+        if !(CMP_OFF..=CMP_RESTART).contains(&c.action) {
+            return Some(format!("action = {}", c.action));
+        }
+        if !idx(c.input, ni) {
+            return Some(tr!("in = {}（C 代码只读 {ni} 个信号，下标从 0 起）", "in = {} (the code reads {ni} signals, numbered from 0)", c.input));
+        }
+        if c.below != 0 && c.below != 1 {
+            return Some(tr!("below = {}（只能是 0 或 1）", "below = {} (it must be 0 or 1)", c.below));
+        }
+        if !idx(c.gate, ng) {
+            return Some(tr!("gate = {}（只有 {ng} 个门极，下标从 0 起）", "gate = {} (there are {ng} gates, numbered from 0)", c.gate));
+        }
+        if c.action == CMP_SWAP && (!idx(c.other, ng) || c.other == c.gate) {
+            return Some(tr!("other = {}（要是 gate 以外的另一个门极，一共 {ng} 个，下标从 0 起）", "other = {} (it must be a gate other than `gate`; there are {ng}, numbered from 0)", c.other));
+        }
+        for (n, v) in [("level", c.level), ("slope", c.slope)] {
+            if !v.is_finite() {
+                return Some(tr!("{n} = {v}（不是有限数）", "{n} = {v} (not a finite number)"));
+            }
+        }
+        for (n, v) in [("blank", c.blank), ("delay", c.delay), ("dead", c.dead)] {
+            if !(0.0..=1.0).contains(&v) {
+                return Some(tr!("{n} = {v}（单位是秒，要在 0 到 1 之间）", "{n} = {v} (in seconds, between 0 and 1)"));
+            }
+        }
+        None
+    }
+
+    /// 提前结束 gate 正在进行的脉冲；SWAP 再让 other 过死区后开通
+    fn end_pulse(&mut self, sim: &mut Sim, c: &CmpCfg, tk: i64) {
+        let g = self.gates[c.gate as usize];
+        let ends_here = sim.cancel_next(g, false).is_some();
+        sim.schedule(g, tk, false);
+        let other = (c.action == CMP_SWAP).then(|| {
+            let (o, on) = (self.gates[c.other as usize], tk + to_ticks(c.dead));
+            match sim.cancel_next(o, true) {
+                Some(e) => sim.schedule(o, on.min(e), true),
+                None if !sim.s.gate_on[o] && on < self.next_pwm => sim.schedule(o, on, true),
+                None => {}
+            }
+            (c.other as usize, on)
+        });
+        if !ends_here {
+            self.carry.push(Carry { gate: c.gate as usize, other });
+        }
+    }
+
     /// 一个 PWM 周期开始：装载新值，排这个周期的边沿
     fn load(&mut self, sim: &mut Sim, t0: i64) {
         let n = self.period();
-        for (k, &g) in self.gates.iter().enumerate() {
-            let pulses = std::iter::once(&self.shadow.gate[k]).chain(&self.shadow.extra[k]);
-            let iv = if self.shadow.off == 1 { vec![] } else { intervals(pulses, n) };
+        let off = self.shadow.off == 1;
+        let pulses = |k: usize| std::iter::once(&self.shadow.gate[k]).chain(&self.shadow.extra[k]);
+        let mut ivs: Vec<_> = (0..self.gates.len()).map(|k| if off { vec![] } else { intervals(pulses(k), n) }).collect();
+        for c in std::mem::take(&mut self.carry) {
+            if ivs[c.gate].first().is_some_and(|v| v.0 == 0) && pulses(c.gate).any(|p| p.on > p.off) {
+                ivs[c.gate].remove(0);
+                if let Some((o, on)) = c.other {
+                    let on = (on - t0).max(0);
+                    if let Some(v) = ivs[o].first_mut().filter(|v| on < v.1) {
+                        v.0 = v.0.min(on);
+                    }
+                }
+            }
+        }
+        self.shadow.last_period = from_ticks(t0 - self.period_start);
+        self.period_start = t0;
+        // 换了周期，还没动作的「开始下一个周期」作废；正在等延时的关断照旧
+        self.pending.retain(|p| p.cfg.action != CMP_RESTART);
+        self.live = self.shadow.cmp.iter().copied().enumerate().filter(|(_, c)| c.action != 0 && !off).collect();
+        sim.cmps = self
+            .live
+            .iter()
+            .map(|(_, c)| {
+                let on = c.action != CMP_RESTART;
+                Cmp {
+                    probe: self.probes[c.input as usize],
+                    below: c.below == 1,
+                    level: c.level,
+                    slope: c.slope,
+                    blank: to_ticks(c.blank),
+                    gate: self.gates[c.gate as usize],
+                    on,
+                    // RESTART 只看这个周期里结束的脉冲
+                    since: if on { i64::MIN } else { t0 },
+                    fired: false,
+                }
+            })
+            .collect();
+        for (&g, iv) in self.gates.iter().zip(ivs) {
+            sim.cancel_from(g, t0); // 提前开始的周期：上个周期剩下的边沿都不要了
             // 周期开始时的电平，再排周期里的边沿
             sim.schedule(g, t0, iv.first().is_some_and(|v| v.0 == 0));
             for (a, b) in iv {
@@ -160,12 +281,26 @@ impl<'l> PwmCtl<'l> {
 
 impl Controller for PwmCtl<'_> {
     fn next_sample(&self) -> i64 {
-        self.next_pwm.min(self.next_isr)
+        self.pending.iter().map(|p| p.at).fold(self.next_pwm.min(self.next_isr), i64::min)
     }
 
     fn step(&mut self, sim: &mut Sim) -> Result<(), String> {
         let t0 = self.next_sample();
-        let pwm = t0 == self.next_pwm;
+        let mut pwm = t0 == self.next_pwm;
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending).into_iter().partition(|p| p.at == t0);
+        self.pending = wait;
+        for p in due {
+            let g = self.gates[p.cfg.gate as usize];
+            if p.cfg.action == CMP_RESTART {
+                if from_ticks(t0 - self.period_start) < 1.0 / F_MAX {
+                    let (t, k) = (from_ticks(t0), p.slot);
+                    return Err(tr!("t = {t:.9} s：比较器 cmp[{k}] 让 PWM 周期短到不足 20 ns，仿真停下；信号多半一直在门槛的触发侧，检查 level、below，或加大 blank", "t = {t:.9} s: comparator cmp[{k}] makes the PWM period shorter than 20 ns; simulation stopped. The signal probably stays on the tripping side of the threshold: check level and below, or increase blank"));
+                }
+                pwm = true;
+            } else if sim.s.gate_on[g] && sim.s.edge_tk[g] == p.edge {
+                self.end_pulse(sim, &p.cfg, t0);
+            }
+        }
         if self.started && pwm {
             self.load(sim, t0);
         }
@@ -175,8 +310,18 @@ impl Controller for PwmCtl<'_> {
         }
         if !self.started {
             self.started = true;
+            self.period_start = t0;
             self.next_pwm = t0 + self.period();
         }
         Ok(())
+    }
+
+    fn trip(&mut self, sim: &mut Sim, k: usize) {
+        let (slot, cfg) = self.live[k];
+        let edge = sim.s.edge_tk[self.gates[cfg.gate as usize]];
+        // 等延时的时候换了周期，比较器重新装载过，同一个脉冲会再触发一次：只算头一次
+        if !self.pending.iter().any(|p| p.slot == slot && p.edge == edge) {
+            self.pending.push(Pending { at: sim.s.tk + to_ticks(cfg.delay), slot, cfg, edge });
+        }
     }
 }

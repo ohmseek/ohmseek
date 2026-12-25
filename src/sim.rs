@@ -83,7 +83,29 @@ pub struct State {
     pub next_edge: Vec<(i64, bool)>,
     /// 外部门极待执行的边沿（按刻度升序）
     pub ext_q: Vec<Vec<(i64, bool)>>,
+    /// 每个门极上次真正翻转的刻度（比较器的消隐和斜坡从这里起算）
+    pub edge_tk: Vec<i64>,
     pub last_sign: Vec<f64>,
+}
+
+/// 比较器：盯着一个探针，越过门槛就让 run_until_tk 停在那个刻度（下标放进 Sim::tripped），动作由控制器做。
+/// 只在门极 `gate` 处于 `on` 这个状态时盯着，时间从它上次翻转起算；每次翻转后最多触发一次。
+#[derive(Clone, Debug)]
+pub struct Cmp {
+    pub probe: usize,
+    /// false = 高于门槛触发，true = 低于门槛触发
+    pub below: bool,
+    /// 门槛 = level + slope·(离门极上次翻转的秒数)
+    pub level: f64,
+    pub slope: f64,
+    /// 门极翻转后这么多刻度内不看（消隐）
+    pub blank: i64,
+    pub gate: usize,
+    pub on: bool,
+    /// 门极上次翻转不晚于这个刻度就不看
+    pub since: i64,
+    /// 已经触发过（门极下次翻转时清掉）
+    pub fired: bool,
 }
 
 /// 记录的一行。kind：0 子步，1 事件前，2 事件后，3 过零（ev = watch 下标）
@@ -120,6 +142,8 @@ pub struct Stats {
 enum Guard {
     Sw(usize, bool),
     W(usize),
+    /// 比较器（门槛随时间变，判据值用 cmp_val 算）
+    C(usize),
 }
 
 /// 门极的刻度化时刻表（外部门极：边沿在 State::ext_q 里）
@@ -188,6 +212,10 @@ pub struct Sim<'c> {
     /// 只记这些列（`--keep`）；None = 全部。给了它，Row::vals 就只有 keep.probes 那几个，按它的顺序
     pub keep: Option<crate::trace::Keep>,
     pub stats: Stats,
+    /// 比较器，控制器随时可以换；空的时候对仿真没有任何影响
+    pub cmps: Vec<Cmp>,
+    /// run_until_tk 因为哪个比较器触发而提前返回；控制器处理时取走
+    pub tripped: Option<usize>,
     pub trace: bool,
     post_h: i64,
     /// 上一子步终点的 (开关组合, x, 二极管判据值, 判据变化率)，下一子步起点直接用
@@ -259,6 +287,49 @@ fn osc_step(a: &DMat) -> i64 {
     if w > 0.0 && w.is_finite() { to_ticks(OSC_PHASE / w).max(1) } else { i64::MAX }
 }
 
+/// 两端值 g0、g1 和导数（×步长）m0、m1 的三次 Hermite，中间有没有高过 thr 的极值；有就返回最早那个的位置 s∈(0,1)
+fn hermite_peak(g0: f64, m0: f64, g1: f64, m1: f64, thr: f64) -> Option<f64> {
+    // 快速排除：Hermite 的 h00+h01 = 1（两端值的凸组合），h10、h11 绝对值 ≤ 4/27
+    if g0.max(g1) + 4.0 / 27.0 * (m0.abs() + m1.abs()) <= thr {
+        return None;
+    }
+    // p'(s) = a s² + b s + c
+    let a = 6.0 * g0 + 3.0 * m0 - 6.0 * g1 + 3.0 * m1;
+    let b = -6.0 * g0 - 4.0 * m0 + 6.0 * g1 - 2.0 * m1;
+    let c = m0;
+    let mut roots = [f64::NAN; 2];
+    if a.abs() < 1e-300 {
+        if b != 0.0 {
+            roots[0] = -c / b;
+        }
+    } else {
+        let disc = b * b - 4.0 * a * c;
+        if disc >= 0.0 {
+            let q = -0.5 * (b + b.signum() * disc.sqrt());
+            roots = [q / a, if q != 0.0 { c / q } else { f64::NAN }];
+        }
+    }
+    let mut best = None;
+    for s in roots {
+        if !(s > 0.0 && s < 1.0) {
+            continue;
+        }
+        let (s2, s3) = (s * s, s * s * s);
+        let p = (2.0 * s3 - 3.0 * s2 + 1.0) * g0 + (s3 - 2.0 * s2 + s) * m0 + (-2.0 * s3 + 3.0 * s2) * g1 + (s3 - s2) * m1;
+        if p > thr {
+            best = earlier(best, Some(s));
+        }
+    }
+    best
+}
+
+fn earlier(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, y) => x.or(y),
+    }
+}
+
 impl<'c> Sim<'c> {
     pub fn new(c: &'c Circuit, hmax: f64) -> Result<Self, String> {
         let hmax_t = checks::hmax_ticks(hmax)?;
@@ -267,17 +338,20 @@ impl<'c> Sim<'c> {
         let gate_on: Vec<bool> = gtk.iter().map(|g| g.state_at(0)).collect();
         let next_edge = gtk.iter().map(|g| g.next_edge(0)).collect();
         let ext_q = vec![vec![]; gtk.len()];
+        let edge_tk = vec![0; gtk.len()];
         let yield_env: Option<f64> = std::env::var("OHMSEEK_YIELD_RESID").ok().and_then(|v| v.parse().ok());
         let mut sim = Sim {
             c,
             modes: FastMap::default(),
             gtk,
-            s: State { tk: 0, t: 0.0, x: c.x0.clone(), bits: 0, gate_on, next_edge, ext_q, last_sign: vec![1.0; c.watch.len()] },
+            s: State { tk: 0, t: 0.0, x: c.x0.clone(), bits: 0, gate_on, next_edge, ext_q, edge_tk, last_sign: vec![1.0; c.watch.len()] },
             hmax,
             hmax_t,
             rec: None,
             keep: None,
             stats: Stats::default(),
+            cmps: vec![],
+            tripped: None,
             trace: std::env::var("OHMSEEK_TRACE").is_ok(),
             post_h: 0,
             dcache: None,
@@ -318,6 +392,36 @@ impl<'c> Sim<'c> {
         let q = &mut self.s.ext_q[gi];
         q.retain(|e| e.0 < tk);
         self.s.next_edge[gi] = q.first().copied().unwrap_or(NO_EDGE);
+    }
+
+    /// 外部门极下一个待执行的边沿是开通（on = true）/ 关断（false）就撤掉它，返回它的刻度
+    pub fn cancel_next(&mut self, gi: usize, on: bool) -> Option<i64> {
+        let q = &mut self.s.ext_q[gi];
+        let tk = q.first().filter(|e| e.1 == on)?.0;
+        q.remove(0);
+        self.s.next_edge[gi] = q.first().copied().unwrap_or(NO_EDGE);
+        Some(tk)
+    }
+
+    /// 比较器 k 从哪个刻度起看信号；None = 现在不看
+    fn cmp_from(&self, k: usize) -> Option<i64> {
+        let c = &self.cmps[k];
+        let edge = self.s.edge_tk[c.gate];
+        (!c.fired && self.s.gate_on[c.gate] == c.on && edge > c.since).then(|| edge.saturating_add(c.blank))
+    }
+
+    /// 比较器判据：> 0 = 触发
+    fn cmp_val(&self, bits: u64, k: usize, x: &[f64], tk: i64) -> f64 {
+        let c = &self.cmps[k];
+        let v = self.sys(bits).p.row_dot(c.probe, x) - c.level - c.slope * from_ticks(tk - self.s.edge_tk[c.gate]);
+        if c.below { -v } else { v }
+    }
+
+    /// 比较器判据的变化率（d = A·x）
+    fn cmp_rate(&self, bits: u64, k: usize, d: &[f64]) -> f64 {
+        let c = &self.cmps[k];
+        let v = self.sys(bits).p.row_dot(c.probe, d) - c.slope;
+        if c.below { -v } else { v }
     }
 
     /// 外部直接改了 `s`（打靶扰动状态、移植快照）之后调用：重定二极管状态和 watch 符号
@@ -512,40 +616,11 @@ impl<'c> Sim<'c> {
                 continue;
             }
             let on = bits >> i & 1 == 1;
-            let (g0, g1, m0, m1) = (g0v[i], g1v[i], m0v[i] * h, m1v[i] * h);
             // 只看朝越界方向走的：导通侧找谷（< −thr），关断侧找峰（> thr）
             let sgn = if on { -1.0 } else { 1.0 };
-            let thr = if on { t1v[i] } else { t1v[i].max(EXC_V_ABS) }.max(sgn * g0).max(sgn * g1);
-            // 快速排除：Hermite 的 h00+h01 = 1（两端值的凸组合），h10、h11 绝对值 ≤ 4/27
-            if (sgn * g0).max(sgn * g1) + 4.0 / 27.0 * (m0.abs() + m1.abs()) <= thr {
-                continue;
-            }
-            // p'(s) = a s² + b s + c
-            let a = 6.0 * g0 + 3.0 * m0 - 6.0 * g1 + 3.0 * m1;
-            let b = -6.0 * g0 - 4.0 * m0 + 6.0 * g1 - 2.0 * m1;
-            let c = m0;
-            let mut roots = [f64::NAN; 2];
-            if a.abs() < 1e-300 {
-                if b != 0.0 {
-                    roots[0] = -c / b;
-                }
-            } else {
-                let disc = b * b - 4.0 * a * c;
-                if disc >= 0.0 {
-                    let q = -0.5 * (b + b.signum() * disc.sqrt());
-                    roots = [q / a, if q != 0.0 { c / q } else { f64::NAN }];
-                }
-            }
-            for s in roots {
-                if !(s > 0.0 && s < 1.0) {
-                    continue;
-                }
-                let (s2, s3) = (s * s, s * s * s);
-                let p = (2.0 * s3 - 3.0 * s2 + 1.0) * g0 + (s3 - 2.0 * s2 + s) * m0 + (-2.0 * s3 + 3.0 * s2) * g1 + (s3 - s2) * m1;
-                if sgn * p > thr && best.map_or(true, |b| s < b) {
-                    best = Some(s);
-                }
-            }
+            let (g0, g1) = (sgn * g0v[i], sgn * g1v[i]);
+            let thr = if on { t1v[i] } else { t1v[i].max(EXC_V_ABS) }.max(g0).max(g1);
+            best = earlier(best, hermite_peak(g0, sgn * m0v[i] * h, g1, sgn * m1v[i] * h, thr));
         }
         best
     }
@@ -564,6 +639,7 @@ impl<'c> Sim<'c> {
                 }
             }
             Guard::W(k) => sys.p.row_dot(self.c.watch[k], x),
+            Guard::C(_) => unreachable!("comparator thresholds depend on time: use cmp_val"),
         }
     }
 
@@ -698,12 +774,13 @@ impl<'c> Sim<'c> {
         let inside = match g {
             Guard::Sw(_, on) => if on { 1.0 } else { -1.0 },
             Guard::W(k) => self.s.last_sign[k],
+            Guard::C(_) => 0.0, // 不用：下面直接看 cmp_val
         };
         // 起点按符号已在界外（settle / 保留带接受的贴零状态）：改按 diode_viol 判界，找越过容差的第一个刻度。
         // 按符号找的话二分全落在界外、返回 +1 刻度，翻转后 settle 又翻回来，每圈只走 1 刻度（芝诺）。
         let by_viol = match g {
             Guard::Sw(_, _) => self.guard_val(bits, g, x) * inside < 0.0,
-            Guard::W(_) => false,
+            Guard::W(_) | Guard::C(_) => false,
         };
         let top = 63 - (n as u64).leading_zeros() as usize;
         let mut lo: i64 = 0;
@@ -718,6 +795,7 @@ impl<'c> Sim<'c> {
             let xm = self.pow_mat(bits, k).matvec(&xlo);
             let ok = match g {
                 Guard::Sw(i, on) if by_viol => self.diode_viol(bits, i, on, &xm) == 0.0,
+                Guard::C(k) => self.cmp_val(bits, k, &xm, self.s.tk + lo + step) <= 0.0,
                 _ => self.guard_val(bits, g, &xm) * inside >= 0.0,
             };
             if ok {
@@ -764,6 +842,12 @@ impl<'c> Sim<'c> {
         for gi in 0..self.gtk.len() {
             let (te, val) = self.s.next_edge[gi];
             if te == tg {
+                if self.s.gate_on[gi] != val {
+                    self.s.edge_tk[gi] = tg;
+                    for c in self.cmps.iter_mut().filter(|c| c.gate == gi) {
+                        c.fired = false;
+                    }
+                }
                 self.s.gate_on[gi] = val;
                 if self.gtk[gi].ext {
                     self.s.ext_q[gi].remove(0);
@@ -790,6 +874,7 @@ impl<'c> Sim<'c> {
         self.run_until_tk(ticks_checked(crate::lang::pick("仿真结束时刻", "simulation end time"), t_end)?)
     }
 
+    /// 走到刻度 end。有比较器触发时停在触发的那个刻度提前返回，`tripped` 里是哪一个
     pub fn run_until_tk(&mut self, end: i64) -> Result<(), String> {
         if end > MAX_TICKS {
             return Err(tr!("仿真结束刻度 {end} 超出上限 2^{LEVELS}（{:.0} s）", "simulation end tick {end} is beyond the limit 2^{LEVELS} ({:.0} s)", t_max()));
@@ -806,10 +891,25 @@ impl<'c> Sim<'c> {
                 self.gate_event(tg)?;
                 continue;
             }
-            let tstop = tg.min(end);
+            let mut tstop = tg.min(end);
             // 记录时：开关状态变化后按 20 ps ×4 递增加密采样，快过程（Ron·Coss 几十 ps）在波形上也是陡的
             let bits = self.s.bits;
             self.ensure(bits)?;
+            // 正在盯着的比较器；消隐还没完的，走到消隐结束那一刻再看。
+            // 此刻已经越过门槛的（消隐刚完，或信号随开关动作跳变）立刻触发
+            let mut cmps = vec![];
+            for k in 0..self.cmps.len() {
+                match self.cmp_from(k) {
+                    Some(f) if f > self.s.tk => tstop = tstop.min(f),
+                    Some(_) if self.cmp_val(bits, k, &self.s.x, self.s.tk) > 0.0 => {
+                        self.cmps[k].fired = true;
+                        self.tripped = Some(k);
+                        return Ok(());
+                    }
+                    Some(_) => cmps.push(k),
+                    None => {}
+                }
+            }
             let step = self.modes[&bits].step;
             let hcap = if self.rec.is_some() && self.post_h > 0 { self.post_h.min(step) } else { step };
             let mut n = (tstop - self.s.tk).min(hcap);
@@ -823,6 +923,13 @@ impl<'c> Sim<'c> {
                     self.guard_rates(bits, &x, &d0)
                 }
             };
+            let c0: Vec<(f64, f64)> = if cmps.is_empty() {
+                vec![]
+            } else {
+                self.stats.matvecs += 1;
+                let d0 = self.sys(bits).a.matvec(&x);
+                cmps.iter().map(|&k| (self.cmp_val(bits, k, &x, self.s.tk), self.cmp_rate(bits, k, &d0))).collect()
+            };
             let mut x1;
             let mut cands: Vec<Guard>;
             // 二极管候选里最早的根 (刻度, 判据, 状态)
@@ -832,6 +939,7 @@ impl<'c> Sim<'c> {
                 self.stats.substeps += 1;
                 // 找越界
                 cands = self.diode_cands(bits, &x1);
+                cands.extend(cmps.iter().filter(|&&k| self.cmp_val(bits, k, &x1, self.s.tk + n) > 0.0).map(|&k| Guard::C(k)));
                 droot = None;
                 if n <= 1 || self.no_exc {
                     self.dcache = None;
@@ -857,7 +965,19 @@ impl<'c> Sim<'c> {
                 let t1v: Vec<f64> = self.c.switches.iter().enumerate()
                     .map(|(i, sw)| if matches!(sw.ctl, Ctl::Diode) { self.diode_tol(bits, i, bits >> i & 1 == 1, xe) } else { 0.0 })
                     .collect();
-                match self.excursion(bits, &g0v, &m0v, &g1v, &m1v, &t1v, from_ticks(he)) {
+                let h = from_ticks(he);
+                let mut peak = self.excursion(bits, &g0v, &m0v, &g1v, &m1v, &t1v, h);
+                for (&k, &(g0, m0)) in cmps.iter().zip(&c0) {
+                    let (g1, m1) = (self.cmp_val(bits, k, xe, self.s.tk + he), self.cmp_rate(bits, k, &d1));
+                    let tol = REL_TOL * (self.cmps[k].level.abs() + self.sys(bits).p.row_abs_dot(self.cmps[k].probe, xe));
+                    let (m0, m1) = (m0 * h, m1 * h);
+                    peak = earlier(peak, hermite_peak(g0, m0, g1, m1, tol.max(g1)));
+                    // 离门槛只差一点的峰也走过去看：振荡的子步可以有 1 rad，三次插值的峰高会差千分之几。
+                    // 贴着两头的不用（子步已经落在峰上了，再缩没有意义）
+                    let near = hermite_peak(g0, m0, g1, m1, (tol - 0.01 * (m0.abs() + m1.abs())).max(g0).max(g1));
+                    peak = earlier(peak, near.filter(|s| (0.02..0.95).contains(s)));
+                }
+                match peak {
                     Some(s) => {
                         // 缩到预测的极值处重走：那里越界的话下面照常求根；没越界就继续往前
                         self.stats.excursions += 1;
@@ -929,6 +1049,11 @@ impl<'c> Sim<'c> {
                     self.s.last_sign[k] = -self.s.last_sign[k];
                     self.stats.zero_crossings += 1;
                     self.record(3, k as i32);
+                }
+                Guard::C(k) => {
+                    self.cmps[k].fired = true;
+                    self.tripped = Some(k);
+                    return self.check_finite();
                 }
                 Guard::Sw(i, on) => {
                     self.record(1, -1);
@@ -1075,6 +1200,37 @@ mod tests {
         // 0.4 s 内刻度 × TICK 精确往返
         let k = to_ticks(0.4);
         assert_eq!(to_ticks(from_ticks(k)), k);
+    }
+
+    /// 比较器：LC 振荡只在峰顶附近几个毫弧度越过门槛，子步有 1 rad 也不能漏，时刻和解析解一致；
+    /// 门槛带斜坡时按当时的门槛算
+    #[test]
+    fn comparator_catches_ringing_peak() {
+        let c = Circuit::parse("C C1 a 0 1u ic=10\nL L1 a 0 1u\nV V1 b 0 1\nS S1 b d gate=G ron=1\nR R1 d 0 1\nGATE G ext\n").unwrap();
+        let k = c.probe_index("v(a)").unwrap();
+        let cmp = |below, level, slope| Cmp { probe: k, below, level, slope, blank: 0, gate: 0, on: false, since: -1, fired: false };
+        // ω = 1e6：v = 10·cos ωt
+        for (depth, t) in [(1e-2, 0.0), (1e-4, 0.0), (1e-5, 0.0), (1e-4, 1.3e-6)] {
+            let mut s = Sim::new(&c, 1e-6).unwrap();
+            s.run_until(t).unwrap(); // 换个起点，子步落在别的相位上
+            s.cmps = vec![cmp(true, -10.0 * (1.0 - depth), 0.0)];
+            s.run_until(6e-6).unwrap();
+            assert_eq!(s.tripped, Some(0), "depth {depth}");
+            let want = (std::f64::consts::PI - (1.0f64 - depth).acos()) * 1e-6;
+            assert!((s.s.t - want).abs() < 1e-14, "{} {want}", s.s.t);
+        }
+        let mut s = Sim::new(&c, 1e-6).unwrap();
+        s.cmps = vec![cmp(true, 0.0, 5e6)]; // 10·cos θ = 5·θ
+        s.run_until(6e-6).unwrap();
+        assert_eq!(s.tripped, Some(0));
+        let th = s.s.t * 1e6;
+        assert!((10.0 * th.cos() - 5.0 * th).abs() < 1e-7 && th < 1.6, "{th}");
+        // 够不着的门槛不触发，也不影响波形
+        let (mut a, mut b) = (Sim::new(&c, 1e-6).unwrap(), Sim::new(&c, 1e-6).unwrap());
+        a.cmps = vec![cmp(false, 10.001, 0.0)];
+        a.run_until(1e-4).unwrap();
+        b.run_until(1e-4).unwrap();
+        assert!(a.tripped.is_none() && a.s.x.iter().zip(&b.s.x).all(|(x, y)| (x - y).abs() < 1e-9));
     }
 
     /// RC 放电：任意（非 hmax 整数倍）步长走二进制位连乘，和解析解一致

@@ -82,6 +82,44 @@ typedef struct {
     double off;
 } ohmseek_pulse;
 
+/* 比较器：在两次控制计算之间也一直盯着一个信号，一越过门槛就动作，时刻是精确求出来的，不是等下一次采样。
+ * 峰值电流、滞环、恒定导通时间、临界导通都用它做。action 写 0 就是不用。
+ * Comparator: watches one signal continuously, also between control steps, and acts at the exact instant the signal
+ * crosses the threshold. Use it for peak-current, hysteretic, constant on-time and critical-conduction control.
+ * action 0 = not used.
+ *
+ * OHMSEEK_CMP_OFF      gate 导通期间盯着，触发就关掉 gate 的这个脉冲
+ *                      watches while gate conducts; ends this pulse of gate
+ * OHMSEEK_CMP_SWAP     同上，并且过 dead 秒让 other 开通（原定的开通时刻提前到这里），到它原定的时刻关
+ *                      the same, and other turns on dead seconds later instead of at its programmed instant; it still
+ *                      turns off at its programmed instant
+ * OHMSEEK_CMP_RESTART  gate 在这个周期里的脉冲结束以后盯着，触发就立刻开始下一个 PWM 周期；一直不触发就等 freq 定的周期走完，
+ *                      所以这时 freq 是最低频率
+ *                      watches after the pulse of gate in this period has ended; starts the next PWM period at once. If it
+ *                      never trips, the period ends as set by freq, so freq is then the lowest frequency
+ *
+ * 门槛 = level + slope * (gate 上次开通或关断以后过了多少秒)。斜坡补偿：峰值电流控制把 slope 写成负的。
+ * 只要信号在门槛的那一侧就触发，不要求正好在这时越过，所以开关瞬间的尖峰要用 blank 挡住。
+ * threshold = level + slope * (seconds since gate last switched). For slope compensation in peak-current control make
+ * slope negative. The comparator trips whenever the signal is on that side of the threshold, not only at a crossing, so
+ * use blank to ignore switching spikes. */
+#define OHMSEEK_MAX_CMPS 8
+#define OHMSEEK_CMP_OFF 1
+#define OHMSEEK_CMP_SWAP 2
+#define OHMSEEK_CMP_RESTART 3
+typedef struct {
+    int action;     /* 0 不用，或上面三种之一 / 0 = not used, or one of the three above */
+    int in;         /* 盯哪个信号：in[] 的下标 / which signal: index into in[] */
+    int below;      /* 0 高于门槛触发，1 低于门槛触发 / 0 = trips above the threshold, 1 = trips below it */
+    int gate;       /* 门极：gate[] 的下标 / index into gate[] */
+    int other;      /* 只有 SWAP 用：另一只管子的门极 / SWAP only: the gate that turns on instead */
+    double level;   /* 门槛，单位同信号 / threshold, in the unit of the signal */
+    double slope;   /* 门槛每秒变化多少 / change of the threshold per second */
+    double blank;   /* gate 开通或关断后这么多秒内不看 / ignore the signal for this long after gate switches, s */
+    double delay;   /* 触发到动作的延时，秒 / delay from trip to action, s */
+    double dead;    /* 只有 SWAP 用：死区，秒 / SWAP only: dead time, s */
+} ohmseek_cmp;
+
 /* 新值在下一个 PWM 周期开始时一起生效（像影子寄存器）。off = 1 立刻关掉所有门极；不写的项保持上一次的值。
  * New values take effect together at the start of the next PWM period (like shadow registers). off = 1 turns every
  * gate off at once. Fields you do not write keep their previous values. */
@@ -95,6 +133,9 @@ typedef struct {
      * alone if not needed (all zero = none). The gate conducts during gate[k] and every extra[k][]; pulses that overlap
      * or touch are joined. */
     ohmseek_pulse extra[OHMSEEK_MAX_GATES][OHMSEEK_MAX_EXTRA];
+    ohmseek_cmp cmp[OHMSEEK_MAX_CMPS];      /* 比较器，不用就别动 / comparators; leave them alone if not needed */
+    double last_period;                     /* 只读：刚结束的 PWM 周期实际多少秒，还没有就是 0
+                                             * read only: actual length of the PWM period that just ended, s; 0 = none yet */
 } ohmseek_pwm;
 
 OHMSEEK_EXPORT const char *ohmseek_ctl_inputs(void);
