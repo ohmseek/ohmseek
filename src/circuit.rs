@@ -57,6 +57,10 @@
 use crate::dmat::{left_null, solve, sym_eig, DMat, NOISE};
 use std::collections::HashMap;
 
+/// 比这小的电阻（Ω）电流单独当未知量解。按「电压差 ÷ 电阻」算的话，当电流表用的 1 µΩ 电阻两端都是几千伏时，
+/// 相减只剩 2 µV 的误差，电流就错 2 A，读这个电流的控制代码跟着错。
+const R_BRANCH: f64 = 1.0;
+
 fn add_all(a: &mut DMat, b: &DMat) {
     a.a.iter_mut().zip(&b.a).for_each(|(x, y)| *x += y);
 }
@@ -828,6 +832,7 @@ impl Circuit {
             let cnt = match b.kind {
                 'L' if !b.sat.is_empty() => 2, // 电流、ψ
                 'L' | 'V' | 'S' | 'E' | 'G' => 1,
+                'R' if b.v < R_BRANCH => 1,
                 'K' => b.turns.len(),
                 _ => 0,
             };
@@ -867,6 +872,16 @@ impl Circuit {
                     let mut z = vec![]; // 电导不进 m：在变换后的坐标里逐只叠加（见 gt）
                     if let Some(c) = vi(a) { z.push((c, g)); }
                     if let Some(c) = vi(bb) { z.push((c, -g)); }
+                    if let Some(&r) = br_of[bi].first() {
+                        // 0 = (va − vb) − R·i，和导通的开关一样
+                        stamp_leave(&mut m, a, r, 1.0);
+                        stamp_leave(&mut m, bb, r, -1.0);
+                        for &(c, k) in &z {
+                            m.add(r, c, k * b.v);
+                        }
+                        m.set(r, r, -b.v);
+                        z = vec![(r, 1.0)];
+                    }
                     probes.push(pz(format!("i({})", b.name), z));
                 }
                 'C' => {
@@ -1324,7 +1339,7 @@ impl Circuit {
         // 逐只电阻算 g·d·dᵀ（d = 它两端在各坐标方向上的差）。先装配成节点电导矩阵再变换的话，100 S 和 5 µS 加在同一格里
         // 就丢掉低位，整块浮动的方向上剩下 1e-14 S 的假电导，判秩把它当真。两端系数相等时 d 恒为 0，不留舍入。
         let mut gt = DMat::zeros(n, n);
-        for b in bs.iter().filter(|b| b.kind == 'R') {
+        for b in bs.iter().filter(|b| b.kind == 'R' && b.v >= R_BRANCH) {
             let d: Vec<(usize, f64)> = (0..nn)
                 .filter_map(|j| {
                     let (x, y) = (vi(b.a).map_or(0.0, |i| q.at(i, j)), vi(b.b).map_or(0.0, |i| q.at(i, j)));
