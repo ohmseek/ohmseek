@@ -78,6 +78,37 @@ fn orthonormalize_cols(w: &mut DMat) {
     }
 }
 
+/// 提示里显示的电压：去掉舍入尾巴
+fn tidy(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6 + 0.0
+}
+
+/// A·x = r 的最小范数（最小二乘）解。A·Aᵀ 的特征值小于 floor 的方向当成没有
+fn min_norm(a: &DMat, r: &[f64], floor: f64) -> Vec<f64> {
+    let mut x = vec![0.0; a.c];
+    if a.c == 0 {
+        return x;
+    }
+    let (l, u) = sym_eig(&a.matmul(&a.transpose()));
+    let mut res = r.to_vec();
+    for _ in 0..2 {
+        // 第二遍把舍入误差补回来
+        let mut y = vec![0.0; a.r];
+        for k in (0..a.r).filter(|&k| l[k] > floor) {
+            let c = (0..a.r).map(|i| u.at(i, k) * res[i]).sum::<f64>() / l[k];
+            for i in 0..a.r {
+                y[i] += c * u.at(i, k);
+            }
+        }
+        for (j, v) in x.iter_mut().enumerate() {
+            *v += (0..a.r).map(|i| a.at(i, j) * y[i]).sum::<f64>();
+        }
+        let ax = a.matvec(&x);
+        res = r.iter().zip(&ax).map(|(p, q)| p - q).collect();
+    }
+    x
+}
+
 #[derive(Clone, Debug)]
 pub enum Ctl {
     Gate(usize),
@@ -1009,6 +1040,7 @@ impl Circuit {
             }
         }
         let r = rcols.len();
+        let nr0 = r;
         let mut q = DMat::zeros(nn, nn);
         for i in 0..nn {
             for j in 0..r {
@@ -1134,6 +1166,57 @@ impl Circuit {
                 break;
             }
         }
+        // 电压源、变压器要求的节点电压关系：写明的初值不动，让没写的节点去满足。没接电容的节点先让（它们本来就没有
+        // 初值可言），接了电容的只在非动不可时离开 0 V。写明的值自己就互相矛盾时才折中，并且说出来。
+        let mut notes = vec![];
+        if nr0 > 0 {
+            let scale = vnode.iter().fold(1.0f64, |s, v| s.max(v.abs()));
+            let want: Vec<f64> = cons_rows.iter().map(|&r| -bv.at(r, 0) - (0..omega.len()).map(|k| bv.at(r, 2 + 2 * k)).sum::<f64>()).collect();
+            let resid = |v: &[f64]| -> Vec<f64> { want.iter().zip(&g.matvec(v)).map(|(w, x)| w - x).collect() };
+            let mut cap = vec![false; nn];
+            for b in bs.iter().filter(|b| b.kind == 'C' && b.v != 0.0) {
+                for i in [b.a, b.b] {
+                    if i > 0 { cap[i - 1] = true; }
+                }
+            }
+            let rows: Vec<usize> = (0..nr0).collect();
+            let pick = |c: bool| -> Vec<usize> { (0..nn).filter(|&i| !given[i] && cap[i] == c).collect() };
+            let (fi, ci) = (pick(false), pick(true));
+            let (gf, gc) = (g.sub(&rows, &fi), g.sub(&rows, &ci));
+            let floor = 1e-10 * lgmax;
+            // 没接电容的节点够不着的那部分关系（左零空间方向），才由接了电容的节点来补
+            let mut p = DMat::eye(nr0);
+            if !fi.is_empty() {
+                let (l, u) = sym_eig(&gf.matmul(&gf.transpose()));
+                for k in (0..nr0).filter(|&k| l[k] > floor) {
+                    for i in 0..nr0 {
+                        for j in 0..nr0 {
+                            p.add(i, j, -u.at(i, k) * u.at(j, k));
+                        }
+                    }
+                }
+            }
+            let mut v = vnode.clone();
+            for (&i, d) in ci.iter().zip(min_norm(&p.matmul(&gc), &p.matvec(&resid(&v)), floor)) {
+                v[i] += d;
+            }
+            for (&i, d) in fi.iter().zip(min_norm(&gf, &resid(&v), floor)) {
+                v[i] += d;
+            }
+            let left = resid(&v);
+            if left.iter().any(|r| r.abs() > 1e-6 * scale) {
+                let fin = min_norm(&g, &left, floor);
+                for i in (0..nn).filter(|&i| given[i] && fin[i].abs() > 1e-6 * scale) {
+                    let (n, a, b) = (&nodes[i + 1], tidy(vnode[i]), tidy(v[i] + fin[i]));
+                    notes.push(tr!("初值互相矛盾：v({n}) 写的是 {a} V，和电压源、变压器匝比以及别的初值合不上，实际从 {b} V 开始", "initial values contradict each other: v({n}) is given as {a} V, which does not fit the voltage sources, transformer ratios and other initial values; it starts at {b} V"));
+                }
+            }
+            // 只差舍入就用原来的，不动没有这个问题的网表
+            let moves = |j: usize| (0..nn).map(|i| q.at(i, j) * (v[i] - vnode[i])).sum::<f64>().abs() > 1e-9 * scale;
+            if d_idx.iter().any(|&d| d < nn && moves(d)) {
+                vnode = v;
+            }
+        }
         // 两端都不接地的电容：没写初值的节点按 0 V 算，电容可能一开始就带着电压，而网表里看不出来。提一句，不改结果。
         // 接在电源上的节点电压由电源定，算写明了。MOSFET 的 Coss 不提（几乎每个半桥都这样，第一次开关就过去了）
         let mut known: Vec<Option<f64>> = std::iter::once(Some(0.0)).chain((0..nn).map(|_| None)).collect();
@@ -1156,13 +1239,13 @@ impl Circuit {
                 known[i + 1] = Some(vnode[i]);
             }
         }
-        let mut notes = vec![];
         for b in bs.iter().filter(|b| b.kind == 'C' && b.a > 0 && b.b > 0 && !b.name.ends_with(".coss")) {
-            let v = known[b.a].unwrap_or(0.0) - known[b.b].unwrap_or(0.0);
+            let at = |k: usize| known[k].unwrap_or_else(|| vnode[k - 1]);
+            let v = tidy(at(b.a) - at(b.b));
             let free = if known[b.a].is_none() { b.a } else { b.b };
             if v != 0.0 && known[free].is_none() {
-                let (c, x, y, f) = (&b.name, &nodes[b.a], &nodes[b.b], &nodes[free]);
-                notes.push(tr!("电容 {c} 两端都不接地，t = 0 时带 {v} V：v({f}) 没写初值，按 0 V 算。用 .ic v({x})=… v({y})=… 写明它的初始电压；本来就要这样，写上 v({f})=0", "neither end of capacitor {c} is grounded and it starts with {v} V: v({f}) has no initial value, so it is taken as 0 V. State the initial voltage with .ic v({x})=... v({y})=...; if this is what you want, write v({f})=0"));
+                let (c, x, y, f, z) = (&b.name, &nodes[b.a], &nodes[b.b], &nodes[free], tidy(at(free)));
+                notes.push(tr!("电容 {c} 两端都不接地，t = 0 时带 {v} V：v({f}) 没写初值，按 {z} V 算。用 .ic v({x})=… v({y})=… 写明它的初始电压；本来就要这样，写上 v({f})={z}", "neither end of capacitor {c} is grounded and it starts with {v} V: v({f}) has no initial value, so it is taken as {z} V. State the initial voltage with .ic v({x})=... v({y})=...; if this is what you want, write v({f})={z}"));
             }
         }
         for (kk, &d) in d_idx.iter().enumerate() {
@@ -1733,6 +1816,28 @@ mod tests {
         assert!(notes(two).is_empty());
         assert!(notes("V V1 x 0 10\nR R1 x y 1k\nC C1 y 0 1u\n").is_empty());
         assert!(notes("V V1 x 0 10\nM Q1 x y gate=G ron=1m coss=100p\nR R1 y 0 1k\nGATE G period=1u on=0 off=0.5u\n").is_empty());
+    }
+
+    /// 变压器把写明初值的节点和没写的连在一起：写明的不动，接电容的没写节点留在 0 V，没接电容的去满足匝比
+    #[test]
+    fn written_initial_values_win_over_unwritten_nodes() {
+        let start = |net: &str| {
+            let c = Circuit::parse(net).unwrap();
+            let mut s = crate::sim::Sim::new(&c, 1e-6).unwrap();
+            let v: Vec<f64> = ["a", "b", "x"].iter().map(|n| s.probe_val(c.probe_index(&format!("v({n})")).unwrap())).collect();
+            (v, c.notes)
+        };
+        // x 没有电容：a = 28 V 时 x − b = 14 V，b 有电容、没写，留在 0
+        let (v, n) = start("C Ca a 0 5u ic=28\nR Ra a 0 1k\nK T 2:1 a 0 x b\nC Cb b 0 20u\nR Rb x 0 1meg\n");
+        assert!((v[0] - 28.0).abs() < 1e-9 && v[1].abs() < 1e-9 && (v[2] - 14.0).abs() < 1e-9, "{v:?}");
+        assert!(n.is_empty(), "{n:?}");
+        // x 也有电容：两个没写的节点最少地离开 0，a 照写的来
+        let (v, _) = start("C Ca a 0 5u ic=28\nR Ra a 0 1k\nK T 2:1 a 0 x b\nC Cb b 0 20u\nC Cx x 0 1u\n");
+        assert!((v[0] - 28.0).abs() < 1e-9 && (v[2] - v[1] - 14.0).abs() < 1e-9, "{v:?}");
+        // 三个都写了、互相矛盾：折中并提示
+        let (v, n) = start("C Ca a 0 5u ic=28\nR Ra a 0 1k\nK T 2:1 a 0 x b\nC Cb b 0 20u ic=0\nC Cx x 0 1u ic=0\n");
+        assert!((v[2] - v[1] - 0.5 * v[0]).abs() < 1e-9, "{v:?}");
+        assert!(n.iter().any(|s| s.contains("v(a)") && s.contains("28")), "{n:?}");
     }
 
     #[test]
