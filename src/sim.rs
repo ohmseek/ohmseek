@@ -146,7 +146,7 @@ pub struct Stats {
 #[derive(Clone, Copy, Debug)]
 enum Guard {
     Sw(usize, bool),
-    /// 饱和电感的拐点（Circuit::knees 的下标, 现在是不是过了它）
+    /// 饱和电感的拐点、受控源的限幅（在 knees、limits 里连着数的下标, 现在是不是过了它）
     K(usize, bool),
     W(usize),
     /// 比较器（门槛随时间变，判据值用 cmp_val 算）
@@ -589,7 +589,11 @@ impl<'c> Sim<'c> {
         let sys = self.sys(bits);
         let ns = self.c.switches.len();
         let nk = self.c.knees.len();
-        let (mut g, mut m) = (vec![0.0; ns + nk], vec![0.0; ns + nk]);
+        let nl = self.c.limits.len();
+        let (mut g, mut m) = (vec![0.0; ns + nk + nl], vec![0.0; ns + nk + nl]);
+        for j in 0..nl {
+            (g[ns + nk + j], m[ns + nk + j], _) = self.limit_val(bits, j, x, d);
+        }
         for (j, k) in self.c.knees.iter().enumerate() {
             g[ns + j] = self.knee_val(j, x);
             m[ns + j] = k.sign * d[k.x];
@@ -631,6 +635,36 @@ impl<'c> Sim<'c> {
         (if on { -v } else { v }) > REL_TOL * self.c.knees[j].level
     }
 
+    /// 限幅 j 的判据值（> 0 = 到限幅了）、变化率、容差
+    fn limit_val(&self, bits: Bits, j: usize, x: &[f64], d: &[f64]) -> (f64, f64, f64) {
+        let l = &self.c.limits[j];
+        let dep = &self.c.deps[l.dep];
+        let z = &self.sys(bits).z;
+        let (mut v, mut r, mut s) = (dep.one - l.level, 0.0, l.level.abs() + dep.one.abs());
+        for &(c, k) in &dep.z {
+            v += k * z.row_dot(c, x);
+            if !d.is_empty() {
+                r += k * z.row_dot(c, d);
+            }
+            s += k.abs() * z.row_abs_dot(c, x);
+        }
+        (l.sign * v, l.sign * r, REL_TOL * s.max(1.0))
+    }
+
+    /// 越界的限幅里最严重的（按容差的倍数）
+    fn worst_limit(&self, bits: Bits, x: &[f64]) -> Option<usize> {
+        let n0 = self.c.switches.len() + self.c.knees.len();
+        let mut worst: Option<(usize, f64)> = None;
+        for j in 0..self.c.limits.len() {
+            let (v, _, tol) = self.limit_val(bits, j, x, &[]);
+            let q = if bits >> (n0 + j) & 1 == 1 { -v } else { v } / tol;
+            if q > 1.0 && worst.map_or(true, |w| q > w.1) {
+                worst = Some((j, q));
+            }
+        }
+        worst.map(|w| w.0)
+    }
+
     /// 按 ψ 定各饱和电感在哪一段
     fn knee_bits(&self, bits: Bits, x: &[f64]) -> Bits {
         let ns = self.c.switches.len();
@@ -654,6 +688,14 @@ impl<'c> Sim<'c> {
             let on = bits >> (c.switches.len() + j) & 1 == 1;
             if self.knee_viol(j, on, x1) {
                 cands.push(Guard::K(j, on));
+            }
+        }
+        let n0 = c.switches.len() + c.knees.len();
+        for j in 0..c.limits.len() {
+            let on = bits >> (n0 + j) & 1 == 1;
+            let (v, _, tol) = self.limit_val(bits, j, x1, &[]);
+            if (if on { -v } else { v }) > tol {
+                cands.push(Guard::K(c.knees.len() + j, on));
             }
         }
         cands
@@ -724,6 +766,12 @@ impl<'c> Sim<'c> {
             let (g0, g1) = (sgn * g0v[i], sgn * g1v[i]);
             best = earlier(best, hermite_peak(g0, sgn * m0v[i] * h, g1, sgn * m1v[i] * h, (1e-9 * k.level).max(g0).max(g1)));
         }
+        for (j, l) in self.c.limits.iter().enumerate() {
+            let i = ns + self.c.knees.len() + j;
+            let sgn = if bits >> i & 1 == 1 { -1.0 } else { 1.0 };
+            let (g0, g1) = (sgn * g0v[i], sgn * g1v[i]);
+            best = earlier(best, hermite_peak(g0, sgn * m0v[i] * h, g1, sgn * m1v[i] * h, (1e-6 * l.level.abs().max(1.0)).max(g0).max(g1)));
+        }
         best
     }
 
@@ -740,6 +788,7 @@ impl<'c> Sim<'c> {
                     va - vb - sw.vf
                 }
             }
+            Guard::K(j, _) if j >= self.c.knees.len() => self.limit_val(bits, j - self.c.knees.len(), x, &[]).0,
             Guard::K(j, _) => self.knee_val(j, x),
             Guard::W(k) => sys.p.row_dot(self.c.watch[k], x),
             Guard::C(_) => unreachable!("comparator thresholds depend on time: use cmp_val"),
@@ -834,7 +883,7 @@ impl<'c> Sim<'c> {
         self.check_finite()?;
         let c = self.c;
         let nsw = c.switches.len();
-        for _ in 0..(4 * (nsw + c.knees.len()) + 8) {
+        for _ in 0..(4 * (nsw + c.knees.len() + c.limits.len()) + 8) {
             self.s.bits = self.knee_bits(self.s.bits, &self.s.x);
             let bits = self.s.bits;
             self.ensure(bits).map_err(|e| tr!("t={:.9e}：{e}", "t={:.9e}: {e}", self.s.t))?;
@@ -908,6 +957,11 @@ impl<'c> Sim<'c> {
                 }
             }
             let x = self.s.x.clone();
+            // 受控源先定：到限幅的钳住，回来的放开
+            if let Some(j) = self.worst_limit(bits, &x) {
+                self.s.bits ^= 1 << (nsw + c.knees.len() + j);
+                continue;
+            }
             let mut worst: Option<(usize, f64)> = None;
             for (i, sw) in c.switches.iter().enumerate() {
                 let on = bits >> i & 1 == 1;
@@ -942,7 +996,7 @@ impl<'c> Sim<'c> {
                 }
             }
         }
-        Err(tr!("t={:.9e}：二极管状态来回翻转，找不到自洽的开关组合", "t={:.9e}: diode states keep toggling; no consistent switch state was found", self.s.t))
+        Err(tr!("t={:.9e}：二极管（或受控源的限幅）状态来回翻转，找不到自洽的开关组合", "t={:.9e}: diode states (or source limits) keep toggling; no consistent switch state was found", self.s.t))
     }
 
     /// watch 量的「算 0」阈值：绝对 ZTOL，或各项乘积绝对值之和的 1e-9（结构上为 0 的量

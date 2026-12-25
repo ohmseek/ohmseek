@@ -127,11 +127,13 @@ impl<'c> Sim<'c> {
                     let sat = c.sats.iter().position(|s| s.name == el.name);
                     stored.push((el.name.clone(), exprs.len() - 1, 0.5 * el.v, sat));
                 }
-                'V' => {
+                'V' | 'E' | 'G' => {
                     exprs.push(vab(el.a, el.b));
                     exprs.push(vec![(pidx(&ii)?, 1.0)]);
                     let k = exprs.len();
-                    terms.push(ETerm { name: el.name.clone(), src: true, a: k - 2, b: Some(k - 1), w: 1.0, lin: false });
+                    // G 的电流从 a 经过它流向 b，送出的功率是负的
+                    let w = if el.kind == 'G' { -1.0 } else { 1.0 };
+                    terms.push(ETerm { name: el.name.clone(), src: true, a: k - 2, b: Some(k - 1), w, lin: false });
                 }
                 _ => {}
             }

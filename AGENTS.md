@@ -66,6 +66,8 @@ One element per line. The first word is the type and the second is the name, so 
 | `D name anode cathode vf=0.7 ron=10m` | Diode: `vf` in series with `ron` when on, open when off |
 | `S name a b gate=G ron=1m vf=0` | Bidirectional switch |
 | `T name anode cathode gate=G vf=1.2 ron=5m` | Thyristor: turns on when its gate is on and it is forward biased, then ignores the gate and turns off when its current reaches zero |
+| `E name + - expr min=0 max=5` | Controlled voltage source: `v(+) - v(-)` equals the expression, written like a `.probe`; `min` and `max` optional. `i(name)` flows out of +. An op-amp is `E U1 out 0 1e5*v(p,n) min=0 max=5` |
+| `G name a b expr min=0 max=5` | Controlled current source: the current from `a` through the source to `b` equals the expression |
 | `M name drain source gate=G ron=10m vf=0.7 rd=5m coss=200p single=0` | MOSFET: channel, body diode (`vf`, `rd`) and fixed `coss`. `single=1` turns the body diode off while the gate is on |
 | `K name n1:n2:n3 a1 b1 a2 b2 a3 b3` | Ideal transformer, two nodes per winding, dotted end first. Magnetizing inductance is infinite: add an `L` across a winding, and another in series for leakage |
 | `GATE name period=5u on=0 off=2u` | Periodic gate, conducting from `on` to `off`; both within 0 and `period`; `on` > `off` wraps around |
@@ -81,6 +83,8 @@ One element per line. The first word is the type and the second is the name, so 
 - There is no `.subckt`, `.model`, `.param`, `.tran`, or coupled-inductor statement. Work out expressions yourself and write numbers.
 - Give both switches of a half bridge a dead time, and give each a body diode (`M`) so the inductor current always has a path. Do not put voltage sources in parallel.
 - Saturating core: put the saturating `L` across one winding of the `K` transformer as its magnetizing inductance. To follow a measured or data-sheet curve, pick points `(i_k, flux_k)` on it, with `i = H*le/N` and `flux = N*Ae*B`; the inductance after point k is `(flux_k+1 - flux_k)/(i_k+1 - i_k)`. Place points closer together around the knee; each one counts as two switches in the limit of 128. Flux density is `flux(name)/(N*Ae)`.
+- Op-amps: the output follows the inputs without delay. With feedback through resistors and capacitors to the inverting input this is fine. A circuit with positive feedback has no unique answer; add a pole, for example `E X1 x 0 1e5*v(p,n)`, `R R1 x y 1k`, `C C1 y 0 16u`, `E U1 out 0 v(y) min=0 max=5`. For PWM and digital control use C code (`--ctl`) instead.
+- An expression may not use the current of a `V` or of a `K` winding; put `E sense b a 0` in series; `i(sense)` is then the current from `a` to `b`.
 - Thyristor bridges: in a six-pulse bridge the upper and the lower thyristor of a pair must be gated together, so use pulses wider than 60 degrees or double pulses; with single narrow pulses the current never starts. Put the line inductance in series with the source to get commutation overlap.
 
 ### Reading the results

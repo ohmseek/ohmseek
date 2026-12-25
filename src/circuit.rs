@@ -21,6 +21,9 @@
 //!                                        MOSFET = 沟道 Q1.ch（d→s）+ 体二极管 Q1.d（s→d）+ Q1.coss（d→s）
 //!                                        single=1：门极开时体二极管强制关断（整只管子当成一个开关，
 //!                                        反向导通也只有一个 Ron，不会沟道 ∥ 体二极管并成一半）
+//! E  E1  a b 2*v(x) + 1 [min=0] [max=5]  受控电压源：v(a) − v(b) = 表达式（写法同 .probe），可限幅；i(E1) 从 a 端流出
+//! G  G1  a b 0.5*i(L1) [min=] [max=]      受控电流源：从 a 经过它流向 b 的电流 = 表达式，可限幅
+//!                                        运放就是 E U1 out 0 1e5*v(p,n) min=0 max=5
 //! K  T   9:1:1  a b  s1 ct  ct s2         理想多绕组变压器（Lm = ∞，励磁另接电感），每绕组 p m，p 是同名端
 //! GATE HS1 period=10u on=5.225u off=9.775u   门极：一个周期内 [on, off) 导通（on > off 表示跨周期）
 //!                                        period > 0；0 ≤ on, off ≤ period（= period 等同 0）；
@@ -36,7 +39,7 @@
 //! 解析规则（写错就报错，报行号和元件名，不静默忽略）：
 //! - 地：`0` 和 `gnd`（不分大小写：GND、Gnd 都是地）。
 //! - 每种元件只认上面列出的键（R、K 没有键；C 只有 ic；L 有 ic sat；V 只有 amp f ph；D 有 vf ron；S、T 有 gate ron vf；
-//!   M 有 gate ron vf rd coss single；GATE 有 period on off），不认识的键、重复的键、多余的不带 = 的 token 都报错
+//!   M 有 gate ron vf rd coss single；E、G 有 min max；GATE 有 period on off），不认识的键、重复的键、多余的不带 = 的 token 都报错
 //!   （`ron = 0.16` 等号两边不能有空格）。
 //! - 元件名（含 M 拆出的 `名字.ch` / `名字.d` / `名字.coss`）、门极名、`.probe` 名各自不能重名；
 //!   `.probe` 名也不能和自动探针 v(…)、i(…) 重名。
@@ -214,6 +217,29 @@ impl Sat {
     }
 }
 
+/// 受控源
+#[derive(Clone, Debug)]
+pub struct Dep {
+    /// true = 电压源（E），false = 电流源（G）
+    volt: bool,
+    a: usize,
+    b: usize,
+    br: usize,
+    /// 表达式：z 的线性组合 + 常数
+    pub z: Vec<(usize, f64)>,
+    pub one: f64,
+    /// 限幅：(判据的方向, 限幅值, 位号)，在 Circuit::limits 里连着放
+    lim: Vec<(f64, f64, usize)>,
+}
+
+/// 一个限幅的判据：sign·(表达式 − level) > 0 就是到顶（底）了
+#[derive(Clone, Copy, Debug)]
+pub struct Limit {
+    pub dep: usize,
+    pub sign: f64,
+    pub level: f64,
+}
+
 /// 一个拐点的判据：sign·x[x] − level > 0 就是过了
 #[derive(Clone, Copy, Debug)]
 pub struct Knee {
@@ -276,6 +302,9 @@ pub struct Circuit {
     pub sats: Vec<Sat>,
     /// 各饱和电感的拐点，第 j 个对应开关组合的第 switches.len() + j 位
     pub knees: Vec<Knee>,
+    pub deps: Vec<Dep>,
+    /// 各受控源的限幅，第 j 个对应第 switches.len() + knees.len() + j 位
+    pub limits: Vec<Limit>,
     pub parts: Vec<Part>,
     pub watch: Vec<usize>,
     pub period: Option<f64>,
@@ -339,6 +368,7 @@ fn allowed_keys(kw: &str) -> &'static [&'static str] {
         "D" => &["vf", "ron"],
         "S" | "T" => &["gate", "ron", "vf"],
         "M" => &["gate", "ron", "vf", "rd", "coss", "single"],
+        "E" | "G" => &["min", "max"],
         "GATE" => &["period", "on", "off"],
         _ => &[],
     }
@@ -380,6 +410,7 @@ enum Raw {
     V(String, String, String, f64, Option<(f64, f64, f64)>), // 交流：(amp, f, ph 弧度)
     Sw(String, String, String, f64, f64, Option<String>), // name a b ron vf gate(None=二极管)
     T(String, String, String, f64, f64, String), // 晶闸管：name a k ron vf gate
+    Dep(char, String, String, String, String, Option<f64>, Option<f64>, usize), // 受控源：E/G name a b 表达式 min max 行号
     K(String, Vec<f64>, Vec<(String, String)>),
 }
 
@@ -427,7 +458,7 @@ impl Circuit {
             let opts = |from: usize| kv(tok.get(from..).unwrap_or(&[]), allowed_keys(&kw)).map_err(|e| errn(&e));
             let lno = ln + 1;
             match kw.as_str() {
-                "R" | "C" | "L" | "V" | "D" | "S" | "T" | "M" | "K" if tok.len() >= 2 => {
+                "R" | "C" | "L" | "V" | "D" | "S" | "T" | "M" | "K" | "E" | "G" if tok.len() >= 2 => {
                     claim(&mut elem_ln, crate::lang::pick("元件", "element"), tok[1], lno).map_err(|e| err(&e))?;
                     if kw == "M" {
                         for suf in ["ch", "d", "coss"] {
@@ -527,6 +558,24 @@ impl Circuit {
                     }
                     raws.push(Raw::K(tok[1].into(), turns, nodes.chunks(2).map(|c| (c[0].to_string(), c[1].to_string())).collect()));
                 }
+                "E" | "G" => {
+                    let is_opt = |t: &&str| ["min=", "max="].iter().any(|k| t.to_ascii_lowercase().starts_with(k));
+                    let rest = tok.get(4..).unwrap_or(&[]);
+                    let ex: Vec<&str> = rest.iter().filter(|t| !is_opt(t)).copied().collect();
+                    let os: Vec<&str> = rest.iter().filter(|t| is_opt(t)).copied().collect();
+                    if ex.is_empty() {
+                        return Err(err(&tr!("格式：E 名字 正端 负端 表达式 [min=] [max=]（受控电压源），G 名字 流入端 流出端 表达式 [min=] [max=]（受控电流源）", "format: E NAME + - EXPRESSION [min=] [max=] (voltage source) or G NAME FROM TO EXPRESSION [min=] [max=] (current source)")));
+                    }
+                    let o = kv(&os, allowed_keys(&kw)).map_err(|e| errn(&e))?;
+                    let g = |k: &str| o.get(k).map(|s| num(s)).transpose();
+                    let (lo, hi) = (g("min")?, g("max")?);
+                    if let (Some(a), Some(b)) = (lo, hi) {
+                        if a >= b {
+                            return Err(errn(&tr!("min= 要小于 max=", "min= must be less than max=")));
+                        }
+                    }
+                    raws.push(Raw::Dep(kw.chars().next().unwrap(), tok[1].into(), tok[2].into(), tok[3].into(), ex.join(" "), lo, hi, lno));
+                }
                 "GATE" => {
                     if tok.len() < 3 {
                         return Err(err(&tr!("格式：GATE 名字 period= on= off=，或 GATE 名字 ext", "format: GATE NAME period= on= off=, or GATE NAME ext")));
@@ -581,7 +630,7 @@ impl Circuit {
                 _ => return Err(err(&tr!("不认识的元件类型", "unknown element type"))),
             }
             // 走到这里这一行已经通过检查
-            if ["R", "L", "C", "V", "D", "S", "T", "M", "K"].contains(&kw.as_str()) {
+            if ["R", "L", "C", "V", "D", "S", "T", "M", "K", "E", "G"].contains(&kw.as_str()) {
                 let key = |k: &str| tok.iter().find_map(|t| t.split_once('=').filter(|(a, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v));
                 let nodes = if kw == "K" { &tok[3..] } else { &tok[2..4] };
                 let text = match kw.as_str() {
@@ -592,6 +641,7 @@ impl Circuit {
                     },
                     "S" | "T" | "M" => key("gate").unwrap_or("").to_string(),
                     "K" => tok[2].to_string(),
+                    "E" | "G" => tok[4..].iter().filter(|t| !t.contains('=')).copied().collect::<Vec<_>>().join(" "),
                     _ => String::new(),
                 };
                 parts.push(Part {
@@ -647,11 +697,12 @@ impl Circuit {
             ac: Option<(f64, f64, f64)>,
             fire: Option<String>,
             sat: Vec<(f64, f64)>,
+            dep: Option<(String, Option<f64>, Option<f64>, usize)>,
         }
         let mut bs: Vec<B> = vec![];
         for r in &raws {
             let mk = |kind, name: &str, a, b, v, vf, gate: Option<String>, ic| B {
-                kind, name: name.to_string(), a, b, v, vf, gate, turns: vec![], wn: vec![], ic, ac: None, fire: None, sat: vec![],
+                kind, name: name.to_string(), a, b, v, vf, gate, turns: vec![], wn: vec![], ic, ac: None, fire: None, sat: vec![], dep: None,
             };
             match r {
                 Raw::R(n, a, b, v) => bs.push(mk('R', n, node(a), node(b), *v, 0.0, None, None)),
@@ -672,6 +723,11 @@ impl Circuit {
                     b.fire = Some(g.clone());
                     bs.push(b);
                 }
+                Raw::Dep(k, n, a, b, ex, lo, hi, ln) => {
+                    let mut b = mk(*k, n, node(a), node(b), 0.0, 0.0, None, None);
+                    b.dep = Some((ex.clone(), *lo, *hi, *ln));
+                    bs.push(b);
+                }
                 Raw::K(n, turns, wn) => {
                     let mut b = mk('K', n, 0, 0, 0.0, 0.0, None, None);
                     b.turns = turns.clone();
@@ -680,7 +736,7 @@ impl Circuit {
                 }
             }
         }
-        let elems: Vec<Elem> = bs.iter().filter(|b| matches!(b.kind, 'R' | 'C' | 'L' | 'V'))
+        let elems: Vec<Elem> = bs.iter().filter(|b| matches!(b.kind, 'R' | 'C' | 'L' | 'V' | 'E' | 'G'))
             .map(|b| Elem { kind: b.kind, name: b.name.clone(), a: b.a, b: b.b, v: b.v }).collect();
         let nn = nodes.len() - 1; // 不含地
         let vi = |k: usize| if k == 0 { None } else { Some(k - 1) }; // 节点 → z 下标
@@ -689,7 +745,7 @@ impl Circuit {
         for b in &bs {
             let cnt = match b.kind {
                 'L' if !b.sat.is_empty() => 2, // 电流、ψ
-                'L' | 'V' | 'S' => 1,
+                'L' | 'V' | 'S' | 'E' | 'G' => 1,
                 'K' => b.turns.len(),
                 _ => 0,
             };
@@ -800,6 +856,14 @@ impl Circuit {
                         probes.push(pz(format!("flux({})", b.name), vec![(r + 1, b.v)]));
                     }
                 }
+                // 方程那一行由 mode_leak 填（限幅时不一样）
+                'E' | 'G' => {
+                    let r = br_of[bi][0];
+                    let s = if b.kind == 'E' { -1.0 } else { 1.0 };
+                    stamp_leave(&mut m, a, r, s);
+                    stamp_leave(&mut m, bb, r, -s);
+                    probes.push(pz(format!("i({})", b.name), vec![(r, 1.0)]));
+                }
                 'K' => {
                     let brs = &br_of[bi];
                     for (k, &(p, q)) in b.wn.iter().enumerate() {
@@ -856,6 +920,35 @@ impl Circuit {
             }
             let p = parse_expr(&ex, &probes).map_err(|e| tr!("第 {ln} 行：.probe {nm}：{e}", "line {ln}: .probe {nm}: {e}"))?;
             probes.push(Probe { name: nm, ..p });
+        }
+        // 受控源的表达式
+        let (mut deps, mut limits) = (vec![], vec![]);
+        for (bi, b) in bs.iter().enumerate() {
+            let Some((ex, lo, hi, ln)) = &b.dep else { continue };
+            let p = parse_expr(ex, &probes).map_err(|e| tr!("第 {ln} 行：{}：{e}", "line {ln}: {}: {e}", b.name))?;
+            if !p.zdot.is_empty() {
+                return Err(tr!("第 {ln} 行：{}：表达式里不能用电容电流", "line {ln}: {}: a capacitor current cannot be used in the expression", b.name));
+            }
+            if p.z.iter().any(|(c, _)| cons_cols.contains(c)) {
+                return Err(tr!("第 {ln} 行：{}：表达式里不能用电压源和变压器绕组的电流；在那条支路里串一个 E 名字 b a 0，它的 i() 就是从 a 流到 b 的电流", "line {ln}: {}: the current of a voltage source or a transformer winding cannot be used in the expression; put E NAME b a 0 in series with that branch; its i() is the current from a to b", b.name));
+            }
+            let mut lim = vec![];
+            for (sign, level) in [(1.0, *hi), (-1.0, *lo)] {
+                if let Some(level) = level {
+                    lim.push((sign, level, limits.len()));
+                    limits.push(Limit { dep: deps.len(), sign, level });
+                }
+            }
+            deps.push(Dep { volt: b.kind == 'E', a: b.a, b: b.b, br: br_of[bi][0], z: p.z, one: p.one, lim });
+        }
+        let nbit = switches.len() + nk + limits.len();
+        if nbit > MAX_BITS {
+            return Err(tr!("开关 {} 个、饱和拐点 {nk} 位、受控源限幅 {} 个，合计超过上限 {MAX_BITS}", "{} switches, {nk} for saturation points and {} source limits exceed the total of {MAX_BITS}", switches.len(), limits.len()));
+        }
+        for d in &mut deps {
+            for l in &mut d.lim {
+                l.2 += switches.len() + nk;
+            }
         }
         let pidx: HashMap<String, usize> = probes.iter().enumerate().map(|(i, p)| (p.name.clone(), i)).collect();
         let watch = watch_names
@@ -1078,7 +1171,7 @@ impl Circuit {
             }
         }
         Ok(Circuit {
-            title, nodes, n, nd, nu, omega, switches, gates, mosfets, probes, elems, sats, knees, parts: vec![], watch, period, x0, notes,
+            title, nodes, n, nd, nu, omega, switches, gates, mosfets, probes, elems, sats, knees, deps, limits, parts: vec![], watch, period, x0, notes,
             e: t.transpose().matmul(&e).matmul(&t), m0: m, b0: bv, t, d_idx, a_idx, a_rows, rows2, c_idx: cons_cols, nr: r, crows: cons_rows,
         })
     }
@@ -1120,6 +1213,23 @@ impl Circuit {
             m.set(s.br, s.br + 1, 1.0);
             m.set(s.br, s.br, -slope);
             b.set(s.br, 0, -sign * (p0 - slope * i0));
+        }
+        for d in &self.deps {
+            // 0 = X − 表达式；限幅时 0 = X − 限幅值。X = 电压差（E）或自己的电流（G）
+            if d.volt {
+                if d.a > 0 { m.add(d.br, d.a - 1, 1.0); }
+                if d.b > 0 { m.add(d.br, d.b - 1, -1.0); }
+            } else {
+                m.add(d.br, d.br, 1.0);
+            }
+            if let Some(l) = d.lim.iter().find(|l| bits >> l.2 & 1 == 1) {
+                b.set(d.br, 0, -l.1);
+            } else {
+                for &(c, k) in &d.z {
+                    m.add(d.br, c, -k);
+                }
+                b.set(d.br, 0, -d.one);
+            }
         }
         let tt = self.t.transpose();
         let mt = tt.matmul(&m).matmul(&self.t);
@@ -1244,6 +1354,11 @@ impl Circuit {
                     }
                 }
             }
+            // 受控源让方程不对称：约束里出现的控制量不会跟着跳。冲量只从代数量的零空间方向进来
+            if !self.deps.is_empty() {
+                let (_, nr) = left_null(&maa.transpose());
+                ginv_ct = solve(&edd, &mda.matmul_clean(&nr.transpose())).ok_or_else(|| tr!("E_dd 奇异", "E_dd is singular"))?;
+            }
             let mmat = cx.matmul(&ginv_ct);
             let lam = solve(&mmat, &c).ok_or_else(|| tr!("约束投影奇异", "constraint projection is singular"))?; // k × (nd+1)
             let corr = ginv_ct.matmul(&lam); // nd × (nd+nu)
@@ -1337,6 +1452,12 @@ impl Circuit {
             let (sign, k) = s.seg(bits);
             if k > 0 {
                 on.push(format!("{}:sat{}{k}", s.name, if sign > 0.0 { '+' } else { '-' }));
+            }
+        }
+        for d in &self.deps {
+            if let Some(l) = d.lim.iter().find(|l| bits >> l.2 & 1 == 1) {
+                let nm = self.probes.iter().find(|p| p.z == [(d.br, 1.0)]).map_or("?", |p| p.name.as_str());
+                on.push(format!("{}:{}", nm.trim_start_matches("i(").trim_end_matches(')'), if l.0 > 0.0 { "max" } else { "min" }));
             }
         }
         on.join(",")
