@@ -1,0 +1,19 @@
+* 临界导通 Buck 48 V → 24 V：电感电流一到零就开始下一个周期，频率随负载变，6 ms 时负载从 1.5 A 跳到 3 A，频率从约 122 kHz 降到 61 kHz
+* Critical-conduction buck, 48 V to 24 V: the next period starts as soon as the inductor current reaches zero, so the frequency follows the load; a step from 1.5 A to 3 A at 6 ms takes it from about 122 kHz to 61 kHz
+*
+* 跑法 / run: ohmseek examples/dcdc/buck_bcm.cir --ctl examples/dcdc/buck_bcm.c --tend 10m --trace 9.9m 10m --out buck_bcm.csv --html buck_bcm.html
+
+V  Vin  vin 0 48
+GATE G  ext
+M  Q1   vin sw gate=G ron=10m vf=0.7 rd=10m
+D  D1   0 sw   vf=0.5 ron=5m
+L  L1   sw vo  33u
+C  Co   vo 0   220u
+R  RL   vo 0   16
+GATE STEP period=100m on=6m off=100m
+S  S1   vo ls  gate=STEP ron=0.1m
+R  RL2  ls 0   16
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.probe Io = i(RL) + i(RL2)
+.period 16u

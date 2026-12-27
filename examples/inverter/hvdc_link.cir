@@ -1,0 +1,69 @@
+* 两端柔性直流输电 ±100 kV / 100 MW：左站定有功功率，右站稳直流电压，中间是直流电缆；0.3 s 起潮流从 +100 MW 反转到 -100 MW
+* Two-terminal voltage-source HVDC link, +/-100 kV / 100 MW: the left station controls active power and the right one holds the dc voltage, with a dc cable between them; from 0.3 s the power reverses from +100 MW to -100 MW
+*
+* 两站都是两电平三相换流器（4 kHz），换流变压器用电源电感 40 mH 代替。潮流反转靠电流反向，直流电压极性不变。真实工程多用模块化多电平，
+* 每个桥臂的样子见 mmc_leg.cir。
+* Both stations are two-level three-phase converters (4 kHz); 40 mH in series with each grid stands for the converter transformer. The power reverses
+* because the current does; the dc voltage keeps its polarity. Real links mostly use modular multilevel converters, see mmc_leg.cir for one leg.
+*
+* 跑法 / run: ohmseek examples/inverter/hvdc_link.cir --ctl examples/inverter/hvdc_link.c --tend 0.6 --trace 0.58 0.581 --out hvdc_link.csv --html hvdc_link.html
+
+V  VA1  as1 n1 0 amp=81650 f=50 ph=0
+V  VB1  bs1 n1 0 amp=81650 f=50 ph=-120
+V  VC1  cs1 n1 0 amp=81650 f=50 ph=120
+L  LA1  as1 a1  40m
+L  LB1  bs1 b1  40m
+L  LC1  cs1 c1  40m
+R  RN1  n1 0   100k
+GATE AH1 ext
+GATE AL1 ext
+GATE BH1 ext
+GATE BL1 ext
+GATE CH1 ext
+GATE CL1 ext
+M  Q11  p1 a1  gate=AH1 ron=0.1 vf=2 rd=0.1
+M  Q21  a1 m1  gate=AL1 ron=0.1 vf=2 rd=0.1
+M  Q31  p1 b1  gate=BH1 ron=0.1 vf=2 rd=0.1
+M  Q41  b1 m1  gate=BL1 ron=0.1 vf=2 rd=0.1
+M  Q51  p1 c1  gate=CH1 ron=0.1 vf=2 rd=0.1
+M  Q61  c1 m1  gate=CL1 ron=0.1 vf=2 rd=0.1
+C  CP1  p1 0   200u
+C  CN1  0 m1   200u
+V  VA2  as2 n2 0 amp=81650 f=50 ph=0
+V  VB2  bs2 n2 0 amp=81650 f=50 ph=-120
+V  VC2  cs2 n2 0 amp=81650 f=50 ph=120
+L  LA2  as2 a2  40m
+L  LB2  bs2 b2  40m
+L  LC2  cs2 c2  40m
+R  RN2  n2 0   100k
+GATE AH2 ext
+GATE AL2 ext
+GATE BH2 ext
+GATE BL2 ext
+GATE CH2 ext
+GATE CL2 ext
+M  Q12  p2 a2  gate=AH2 ron=0.1 vf=2 rd=0.1
+M  Q22  a2 m2  gate=AL2 ron=0.1 vf=2 rd=0.1
+M  Q32  p2 b2  gate=BH2 ron=0.1 vf=2 rd=0.1
+M  Q42  b2 m2  gate=BL2 ron=0.1 vf=2 rd=0.1
+M  Q52  p2 c2  gate=CH2 ron=0.1 vf=2 rd=0.1
+M  Q62  c2 m2  gate=CL2 ron=0.1 vf=2 rd=0.1
+C  CP2  p2 0   200u
+C  CN2  0 m2   200u
+* 直流电缆，正负极各一根 / dc cable, one conductor per pole
+R  RP   p1 k1  1
+L  LP   k1 p2  5m
+R  RM   m1 k2  1
+L  LM   k2 m2  5m
+.probe ea1 = v(as1,n1)
+.probe eb1 = v(bs1,n1)
+.probe ia1 = i(LA1)
+.probe ib1 = i(LB1)
+.probe Vdc1 = v(p1,m1)
+.probe ea2 = v(as2,n2)
+.probe eb2 = v(bs2,n2)
+.probe ia2 = i(LA2)
+.probe ib2 = i(LB2)
+.probe Vdc2 = v(p2,m2)
+.probe Idc = i(LP)
+.ic v(p1)=100k v(m1)=-100k v(p2)=100k v(m2)=-100k

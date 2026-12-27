@@ -1,0 +1,73 @@
+# 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
+at VA1 4 7 -h
+at LA1 11 7 h
+wire as1 6,7 9,7
+at VB1 4 14 -h
+at LB1 11 14 h
+wire bs1 6,14 9,14
+at VC1 4 21 -h
+at LC1 11 21 h
+wire cs1 6,21 9,21
+wire n1 2,7 0,7 0,24
+wire n1 2,14 0,14
+wire n1 2,21 0,21
+at RN1 0 26 v
+at Q11 18 3 v
+at Q21 18 25 v
+wire a1 18,5 18,23
+wire a1 13,7 18,7
+at Q31 25 3 v
+at Q41 25 25 v
+wire b1 25,5 25,23
+wire b1 13,14 25,14
+at Q51 32 3 v
+at Q61 32 25 v
+wire c1 32,5 32,23
+wire c1 13,21 32,21
+wire p1 18,1 40,1 40,7
+wire m1 18,27 40,27 40,21
+at CP1 40 9 v
+at CN1 40 19 v
+wire 0 40,11 40,17
+wire 0 40,14 46,14 46,18
+at VA2 102 7 h
+at LA2 95 7 -h
+wire as2 100,7 97,7
+at VB2 102 14 h
+at LB2 95 14 -h
+wire bs2 100,14 97,14
+at VC2 102 21 h
+at LC2 95 21 -h
+wire cs2 100,21 97,21
+wire n2 104,7 106,7 106,24
+wire n2 104,14 106,14
+wire n2 104,21 106,21
+at RN2 106 26 v
+at Q12 88 3 v
+at Q22 88 25 v
+wire a2 88,5 88,23
+wire a2 93,7 88,7
+at Q32 81 3 v
+at Q42 81 25 v
+wire b2 81,5 81,23
+wire b2 93,14 81,14
+at Q52 74 3 v
+at Q62 74 25 v
+wire c2 74,5 74,23
+wire c2 93,21 74,21
+wire p2 88,1 66,1 66,7
+wire m2 88,27 66,27 66,21
+at CP2 66 9 v
+at CN2 66 19 v
+wire 0 66,11 66,17
+wire 0 66,14 60,14 60,18
+at RP 49 1 h
+at LP 57 1 h
+wire p1 40,1 47,1
+wire k1 51,1 55,1
+wire p2 59,1 66,1
+at RM 49 27 h
+at LM 57 27 h
+wire m1 40,27 47,27
+wire k2 51,27 55,27
+wire m2 59,27 66,27

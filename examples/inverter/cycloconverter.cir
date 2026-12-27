@@ -1,0 +1,46 @@
+* 三相-单相周波变换器 400 Vac 50 Hz → 10 Hz / 约 28 A，12 只晶闸管：正反两组三相桥反并联，触发角跟着正弦给定变，不经过直流直接变频
+* Three-phase to single-phase cycloconverter, 400 Vac 50 Hz to 10 Hz / about 28 A, 12 thyristors: two antiparallel three-phase bridges whose firing angles follow a sine reference; the frequency changes directly, without a dc link
+*
+* 正组（P1~P6）流过正的负载电流，反组（N1~N6）流过负的。两组不能同时导通，否则电源经两组短路，所以等电流到零、再过 0.4 ms 才换组。
+* The positive bridge (P1 to P6) carries positive load current and the negative bridge (N1 to N6) negative current. Both on at once would short the
+* supply, so the bridges change over only after the load current has been zero for 0.4 ms.
+*
+* 跑法 / run: ohmseek examples/inverter/cycloconverter.cir --ctl examples/inverter/cycloconverter.c --tend 0.4 --trace 0.204 0.207 --out cycloconverter.csv --html cycloconverter.html
+
+V  Va   a0 0 0 amp=326.6 f=50 ph=0
+V  Vb   b0 0 0 amp=326.6 f=50 ph=-120
+V  Vc   c0 0 0 amp=326.6 f=50 ph=120
+L  La   a0 a   1m
+L  Lb   b0 b   1m
+L  Lc   c0 c   1m
+GATE GP1 ext
+GATE GP2 ext
+GATE GP3 ext
+GATE GP4 ext
+GATE GP5 ext
+GATE GP6 ext
+GATE GN1 ext
+GATE GN2 ext
+GATE GN3 ext
+GATE GN4 ext
+GATE GN5 ext
+GATE GN6 ext
+T  P1   a p    gate=GP1 vf=1 ron=5m
+T  P4   m a    gate=GP4 vf=1 ron=5m
+T  P3   b p    gate=GP3 vf=1 ron=5m
+T  P6   m b    gate=GP6 vf=1 ron=5m
+T  P5   c p    gate=GP5 vf=1 ron=5m
+T  P2   m c    gate=GP2 vf=1 ron=5m
+T  N4   p a    gate=GN4 vf=1 ron=5m
+T  N1   a m    gate=GN1 vf=1 ron=5m
+T  N6   p b    gate=GN6 vf=1 ron=5m
+T  N3   b m    gate=GN3 vf=1 ron=5m
+T  N2   p c    gate=GN2 vf=1 ron=5m
+T  N5   c m    gate=GN5 vf=1 ron=5m
+L  Lo   p q    50m
+R  RL   q m    10
+.probe ea = v(a0)
+.probe eb = v(b0)
+.probe ia = i(La)
+.probe io = i(Lo)
+.probe vo = v(p,m)

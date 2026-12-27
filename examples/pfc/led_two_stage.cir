@@ -1,0 +1,33 @@
+* 两级 LED 驱动 230 Vac → 48 V / 2 A：前级 Boost PFC 稳 400 V 母线，后级断续反激恒流，都是 100 kHz
+* Two-stage LED driver, 230 Vac to 48 V / 2 A: a boost PFC stage holds a 400 V bus and a discontinuous flyback regulates the LED current, both at 100 kHz
+*
+* 母线电容小，上面有约 12 V（峰峰）的 100 Hz 纹波；反激的占空比除以实测母线电压，灯电流里就几乎看不到它
+* The small bus capacitor leaves about 12 V peak to peak of 100 Hz ripple; the flyback duty is divided by the measured bus voltage, so hardly any of it reaches the LEDs
+*
+* 跑法 / run: ohmseek examples/pfc/led_two_stage.cir --ctl examples/pfc/led_two_stage.c --tend 0.4 --trace 0.385 0.3851 --out led_two_stage.csv --html led_two_stage.html
+
+V  Vac  l n 0 amp=325.27 f=50
+D  D1   l r    vf=0.8 ron=20m
+D  D2   0 l    vf=0.8 ron=20m
+D  D3   n r    vf=0.8 ron=20m
+D  D4   0 n    vf=0.8 ron=20m
+L  L1   r x    4m
+GATE G1 ext
+GATE G2 ext
+M  Q1   x 0    gate=G1 ron=0.3 vf=0.8 rd=50m
+D  D5   x bus  vf=0.9 ron=50m
+C  Cbus bus 0  68u
+L  Lm   bus sw 700u
+K  T    5:1    bus sw  0 s
+M  Q2   sw 0   gate=G2 ron=0.5 vf=0.8 rd=50m
+D  D6   s vo   vf=0.6 ron=20m
+C  Co   vo 0   470u
+D  LED  vo 0   vf=44 ron=2
+.probe vac  = v(l,n)
+.probe iac  = i(Vac)
+.probe iL   = i(L1)
+.probe Vbus = v(bus)
+.probe iLm  = i(Lm)
+.probe Vo   = v(vo)
+.probe Iled = i(LED)
+.ic v(bus)=395 v(vo)=40

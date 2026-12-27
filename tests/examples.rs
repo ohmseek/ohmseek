@@ -97,6 +97,26 @@ const CASES: &[(&str, &str, &str, &str, f64, f64, f64)] = &[
     ("inverter/microgrid_droop", "--ctl examples/inverter/microgrid_droop.c --tend 2 --trace 1.95 1.9502", "io1", "rms", 8.761904761904761, 0.02, 1.8), // 2/3 * V/R
     ("inverter/microgrid_droop", "--ctl examples/inverter/microgrid_droop.c --tend 2 --trace 1.95 1.9502", "io2", "rms", 4.3809523809523805, 0.03, 1.8), // 1/3 * V/R
     ("inverter/microgrid_droop", "--ctl examples/inverter/microgrid_droop.c --tend 2 --trace 1.95 1.9502", "f1", "avg", 49.74809523809524, 0.0002, 1.8), // f0 - df*P/Prated
+    ("rectifier/thyristor_halfwave", "--tend 0.1 --from 0.06", "iL", "avg", 6.3725039296260135, 0.003, 0.0), // (Vpk*(cos(alpha) - cos(beta)) - Vf*(beta - alpha))/(2*pi*R)
+    ("dcdc/buck_peak_current", "--ctl examples/dcdc/buck_peak_current.c --tend 4m --trace 3.9m 3.95m", "Vo", "avg", 15.0, 0.003, 0.003), // Vref
+    ("dcdc/buck_peak_current", "--ctl examples/dcdc/buck_peak_current.c --tend 4m --trace 3.9m 3.95m", "iL", "avg", 4.352968460111317, 0.02, 0.003), // Io - (Vin-Vo)*D/(2*L*fs)
+    ("dcdc/buck_peak_current", "--ctl examples/dcdc/buck_peak_current.c --tend 4m --trace 3.9m 3.95m", "ipk", "avg", 6.754174397031541, 0.02, 0.003), // Io + (Vin-Vo)*D/(2*L*fs) + Se*D/fs
+    ("dcdc/buck_bcm", "--ctl examples/dcdc/buck_bcm.c --tend 10m --trace 9.9m 10m", "Vo", "avg", 24.0, 0.003, 0.0085), // Vref
+    ("dcdc/buck_bcm", "--ctl examples/dcdc/buck_bcm.c --tend 10m --trace 9.9m 10m", "fsw", "avg", 61.23086535457669, 0.02, 0.0085), // 1/(L*2*Io*(1/(Vin-Vo) + 1/(Vo+Vf)))
+    ("dcdc/igbt_buck", "--pss --record 2", "Vo", "avg", 199.5, 0.005, 0.0), // D*Vin - (1-D)*Vf
+    ("dcdc/igbt_buck", "--pss --record 2", "itail", "avg", 0.08982499999999999, 0.03, 0.0), // k*Ipk*tau*fs
+    ("dcdc/flyback_multi", "--pss --record 3", "Vo1", "avg", 12.0, 0.03, 0.0), // Vin*N2/N1*D/(1-D) - Vf
+    ("dcdc/flyback_multi", "--pss --record 3", "Vo2", "avg", 5.000000000000001, 0.04, 0.0), // Vin*N3/N1*D/(1-D) - Vf
+    ("pfc/led_two_stage", "--ctl examples/pfc/led_two_stage.c --tend 0.4 --trace 0.385 0.3851", "Vbus", "avg", 400.0, 0.004, 0.3), // Vref
+    ("pfc/led_two_stage", "--ctl examples/pfc/led_two_stage.c --tend 0.4 --trace 0.385 0.3851", "Iled", "avg", 2.0, 0.005, 0.3), // Iref
+    ("pfc/led_two_stage", "--ctl examples/pfc/led_two_stage.c --tend 0.4 --trace 0.385 0.3851", "Vo", "avg", 48.0, 0.005, 0.3), // Vled + Iref*Rled
+    ("pfc/led_two_stage", "--ctl examples/pfc/led_two_stage.c --tend 0.4 --trace 0.385 0.3851", "|vac|:|iL|", "pf", 1.0, 0.01, 0.3), // 1
+    ("dcdc/pv_shading", "--ctl examples/dcdc/pv_shading.c --tend 0.2 --trace 0.19 0.1901", "Ppv", "avg", 621.4533333333334, 0.02, 0.12), // (2*Vmpp - Vbypass)*Impp
+    ("inverter/cycloconverter", "--ctl examples/inverter/cycloconverter.c --tend 0.4 --trace 0.204 0.207", "io", "rms", 28.184849547485214, 0.03, 0.2), // (m*3*sqrt(2)/pi*VLL - 4/pi*2*Vf)/sqrt(2)/|R + 3*w*Ls/pi + j*wo*L|
+    ("inverter/hvdc_link", "--ctl examples/inverter/hvdc_link.c --tend 0.6 --trace 0.58 0.581", "Vdc2", "avg", 200000.0, 0.001, 0.52), // Vref
+    ("inverter/hvdc_link", "--ctl examples/inverter/hvdc_link.c --tend 0.6 --trace 0.58 0.581", "Vdc1", "avg", 198994.97487437187, 0.001, 0.52), // Vref - 2*Rc*P/Vdc
+    ("inverter/hvdc_link", "--ctl examples/inverter/hvdc_link.c --tend 0.6 --trace 0.58 0.581", "ia1", "rms", 577.3478515505593, 0.01, 0.52), // P/(3*Vph)
+    ("inverter/hvdc_link", "--ctl examples/inverter/hvdc_link.c --tend 0.6 --trace 0.58 0.581", "ea1:ia1", "pf", -1.0, 0.003, 0.52), // -1
 ];
 
 /// CSV 里两列：（t_s，name）

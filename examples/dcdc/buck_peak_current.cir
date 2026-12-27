@@ -1,0 +1,23 @@
+* 峰值电流控制 Buck 24 V → 15 V，200 kHz，占空比 63 %（超过 50 %，要加斜坡补偿）：2 ms 时负载从 2.5 A 跳到 5 A
+* Peak-current-mode buck, 24 V to 15 V, 200 kHz, 63 % duty (above 50 %, so slope compensation is needed): load step from 2.5 A to 5 A at 2 ms
+*
+* 比较器在两次控制计算之间一直盯着电感电流，碰到门槛就关管子；把 .c 里的 SE 改成 0，能看到一拍大一拍小的次谐波振荡
+* A comparator watches the inductor current between control steps and ends the pulse at the threshold; set SE to 0 in the .c file to see subharmonic oscillation
+*
+* 跑法 / run: ohmseek examples/dcdc/buck_peak_current.cir --ctl examples/dcdc/buck_peak_current.c --tend 4m --trace 3.9m 3.95m --out buck_peak_current.csv --html buck_peak_current.html
+
+V  Vin  vin 0 24
+GATE G  ext
+M  Q1   vin sw gate=G ron=5m vf=0.7 rd=5m
+D  D1   0 sw   vf=0.5 ron=1m
+L  L1   sw vo  22u
+R  ESR  vo c   5m
+C  Co   c 0    220u
+R  RL   vo 0   6
+GATE STEP period=100m on=2m off=100m
+S  S1   vo ls  gate=STEP ron=0.1m
+R  RL2  ls 0   6
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.probe Io = i(RL) + i(RL2)
+.period 5u

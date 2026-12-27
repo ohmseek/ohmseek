@@ -1,0 +1,31 @@
+* 带拖尾电流的 IGBT Buck 400 V → 200 V / 20 A，20 kHz：关断后电流先跌到 20 %，再按 1 µs 时间常数衰减，每次多损耗约 1.8 mJ
+* IGBT buck with tail current, 400 V to 200 V / 20 A, 20 kHz: at turn-off the current drops to 20 % and then decays with a 1 us time constant, costing about 1.8 mJ each time
+*
+* 拖尾用一小段辅助电路算：导通时 Cx 上的电压跟着管子电流走，关断后经 Rx 放电；Gt 把它的 1/4 加在集电极和发射极之间
+* （管子分到总电流的 80 %，所以关断瞬间剩 20 %）。关断损耗 = Vce × 拖尾电荷。
+* A small auxiliary circuit makes the tail: while the IGBT is on, the voltage on Cx follows its current; after turn-off it decays through Rx.
+* Gt adds a quarter of it between collector and emitter (the switch carries 80 % of the total, so 20 % is left). Turn-off loss = Vce * tail charge.
+*
+* 跑法 / run: ohmseek examples/dcdc/igbt_buck.cir --pss --record 2 --out igbt_buck.csv --html igbt_buck.html
+
+V  Vin  vin 0 400
+GATE G  period=50u on=0 off=25u
+S  Q1   vin sw gate=G ron=1m
+G  Gt   vin sw 0.25*v(x)
+D  D1   0 sw   vf=1 ron=1m
+L  L1   sw vo  1m
+C  Co   vo 0   100u
+R  RL   vo 0   10
+* 拖尾的辅助电路 / auxiliary circuit for the tail
+E  Ex   y 0    i(Q1)
+D  Dx   y x    vf=0 ron=1m
+C  Cx   x 0    1u
+R  Rx   x 0    1
+.probe ic = i(Q1) + i(Gt)
+.probe itail = 0.25*v(x,y)
+.probe Vce = v(vin,sw)
+.probe iD = i(D1)
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.ic v(vo)=200 i(L1)=20
+.period 50u

@@ -1,0 +1,17 @@
+* 单相半波可控整流 230 Vac，触发角 60°，阻感负载 10 Ω + 30 mH：电压过零后电感让电流继续流一段，电流到零才关断
+* Single-phase half-wave controlled rectifier, 230 Vac, firing angle 60 degrees, 10 ohm + 30 mH load: the inductor keeps the current flowing past the voltage zero until it dies out
+*
+* 触发时刻从电压过零算起：60° = 3.333 ms。晶闸管导通后门极不再起作用
+* The firing instant counts from the voltage zero crossing: 60 degrees = 3.333 ms. Once on, the thyristor ignores its gate
+*
+* 跑法 / run: ohmseek examples/rectifier/thyristor_halfwave.cir --tend 0.1 --from 0.06 --out thyristor_halfwave.csv --html thyristor_halfwave.html
+
+V  Vac  ac 0  0 amp=325.27 f=50
+GATE G1 period=20m on=3.33333m off=4.33333m
+T  T1   ac d  gate=G1 vf=1 ron=5m
+L  L1   d x   30m
+R  RL   x 0   10
+.probe Vac = v(ac)
+.probe Vd = v(d)
+.probe iL = i(L1)
+.period 20m

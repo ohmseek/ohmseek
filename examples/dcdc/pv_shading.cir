@@ -1,0 +1,33 @@
+* 部分遮挡的光伏串：三块组件串联，第三块被遮到 40 %，功率曲线出现两个峰（约 390 W 和 620 W）；Boost 先把电压从头扫一遍，再在高的那个峰附近跟踪
+* Partly shaded photovoltaic string: three modules in series, the third shaded to 40 %, so the power curve has two peaks (about 390 W and 620 W); the boost stage sweeps the whole range first, then tracks around the higher one
+*
+* 每块组件 = 光生电流源 + 一条二极管折线 + 并联电阻，最大功率点 32 V / 9.8 A。电流大于被遮组件给得出的 4 A 时，它的旁路二极管导通。
+* 只从开路电压往下爬山，会停在 390 W 那个峰上。
+* Each module is a photocurrent source, a one-segment diode curve and a shunt resistor, with its maximum power point at 32 V / 9.8 A. Above the 4 A
+* the shaded module can supply, its bypass diode conducts. Hill climbing down from open circuit alone would stop at the 390 W peak.
+*
+* 跑法 / run: ohmseek examples/dcdc/pv_shading.cir --ctl examples/dcdc/pv_shading.c --tend 0.2 --trace 0.19 0.1901 --out pv_shading.csv --html pv_shading.html
+
+G  I1   b pv   10
+D  D1   pv b   vf=32 ron=0.6
+R  R1   pv b   150
+D  DB1  b pv   vf=0.5 ron=10m
+G  I2   c b    10
+D  D2   b c    vf=32 ron=0.6
+R  R2   b c    150
+D  DB2  c b    vf=0.5 ron=10m
+G  I3   0 c    4
+D  D3   c 0    vf=32 ron=0.6
+R  R3   c 0    150
+D  DB3  0 c    vf=0.5 ron=10m
+C  Cpv  pv 0   100u
+L  L1   pv x   500u
+GATE G  ext
+M  Q1   x 0    gate=G ron=20m vf=0.8 rd=20m coss=200p
+D  D4   x bus  vf=0.8 ron=20m
+V  Vbus bus 0  200
+.probe Vpv = v(pv)
+.probe Ipv = i(I1) - i(D1) - i(R1) + i(DB1)
+.probe iL  = i(L1)
+.probe Vm3 = v(c)
+.ic v(pv)=110 v(b)=72.2 v(c)=34.4
