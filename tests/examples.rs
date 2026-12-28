@@ -117,6 +117,9 @@ const CASES: &[(&str, &str, &str, &str, f64, f64, f64)] = &[
     ("inverter/hvdc_link", "--ctl examples/inverter/hvdc_link.c --tend 0.6 --trace 0.58 0.581", "Vdc1", "avg", 198994.97487437187, 0.001, 0.52), // Vref - 2*Rc*P/Vdc
     ("inverter/hvdc_link", "--ctl examples/inverter/hvdc_link.c --tend 0.6 --trace 0.58 0.581", "ia1", "rms", 577.3478515505593, 0.01, 0.52), // P/(3*Vph)
     ("inverter/hvdc_link", "--ctl examples/inverter/hvdc_link.c --tend 0.6 --trace 0.58 0.581", "ea1:ia1", "pf", -1.0, 0.003, 0.52), // -1
+    ("pfc/totem_pfc_thd", r#"--ctl examples/pfc/totem_pfc_thd.c --tend 0.3 --trace 0.28 0.3 --keep "vac iL Vbus""#, "Vbus", "avg", 400.0, 0.004, 0.2), // Vref
+    ("pfc/totem_pfc_thd", r#"--ctl examples/pfc/totem_pfc_thd.c --tend 0.3 --trace 0.28 0.3 --keep "vac iL Vbus""#, "iL", "rms", 2.272727272727273, 0.03, 0.2), // Po/Vac
+    ("pfc/totem_pfc_thd", r#"--ctl examples/pfc/totem_pfc_thd.c --tend 0.3 --trace 0.28 0.3 --keep "vac iL Vbus""#, "|vac|:|iL|", "pf", 1.0, 0.01, 0.2), // 1
 ];
 
 /// CSV 里两列：（t_s，name）
@@ -132,6 +135,11 @@ fn column(p: &Path, name: &str) -> Vec<(f64, f64)> {
         (v[0].parse().unwrap(), if abs { y.abs() } else { y })
     })
     .collect()
+}
+
+/// 按空格拆参数，双引号里的不拆
+fn words(s: &str) -> Vec<&str> {
+    s.split('"').enumerate().flat_map(|(k, p)| if k % 2 == 1 { vec![p] } else { p.split_whitespace().collect() }).collect()
 }
 
 /// 按时间加权的平均
@@ -166,7 +174,7 @@ fn check(root: &Path, d: &Path, ex: &str) -> Vec<String> {
     let c = ohmseek::circuit::Circuit::parse(&std::fs::read_to_string(&cir).unwrap()).unwrap();
     let j = ohmseek::layout::drawing(&c, Some(&std::fs::read_to_string(cir.with_extension("layout")).unwrap())).unwrap();
     assert!(j.contains("\"warn\":[]"), "{ex}: {}", &j[j.find("\"warn\"").unwrap_or(0)..]);
-    let o = Command::new(env!("CARGO_BIN_EXE_ohmseek")).current_dir(root).args([format!("examples/{ex}.cir")]).args(args.split_whitespace())
+    let o = Command::new(env!("CARGO_BIN_EXE_ohmseek")).current_dir(root).args([format!("examples/{ex}.cir")]).args(words(args))
         .args(["--out", csv.to_str().unwrap()]).output().unwrap();
     assert!(o.status.success(), "{ex}: {}", String::from_utf8_lossy(&o.stderr));
     let bad = CASES.iter().filter(|c| c.0 == ex).filter_map(|&(_, _, sig, how, want, tol, from)| {
