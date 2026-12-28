@@ -26,11 +26,14 @@ Ohmseek 从一开始就换了个做法：
 
 ## 三分钟上手
 
-**Windows 直接用**：在 Releases 页下载压缩包，解压后在该目录打开终端：
+**Windows 直接用**：到发行版页面（[GitHub](https://github.com/ohmseek/ohmseek/releases)，国内用 [Gitee](https://gitee.com/ohmseek/ohmseek/releases) 快一些）下载 `ohmseek-版本号-windows-x64.zip`，解压后进到有 `ohmseek.exe` 的那个目录，打开终端：
 
 ```
-ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv --html buck.html
+.\ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv --html buck.html
 ```
+
+- 仓库首页「Download ZIP」或 `git clone` 得到的是源码，里面没有 `ohmseek.exe`，要到发行版页面下载，或者按下文自己编译；
+- 在 PowerShell 里（Windows 11 的终端默认就是它）前面的 `.\` 不能省，否则会报「无法将 ohmseek 项识别为 cmdlet」。下文的 `ohmseek`、`totem_pfc`、`ohmseek_ac` 都一样，前面加 `.\`。
 
 双击 `buck.html`，上面是仿真的电路图，下面是波形：
 

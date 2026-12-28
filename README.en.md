@@ -28,11 +28,14 @@ Command-line messages and the web page are in English or Chinese. Code comments 
 
 ## Quick start
 
-On Windows, download the archive from Releases, unpack it and run in that folder:
+On Windows, download `ohmseek-<version>-windows-x64.zip` from the releases page ([GitHub](https://github.com/ohmseek/ohmseek/releases) or [Gitee](https://gitee.com/ohmseek/ohmseek/releases)), unpack it, open a terminal in the folder that contains `ohmseek.exe` and run:
 
 ```
-ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv --html buck.html
+.\ohmseek examples/buck_sync.cir --pss --record 3 --out buck.csv --html buck.html
 ```
+
+- "Download ZIP" on the repository page and `git clone` give you the source code, which has no `ohmseek.exe`. Use the releases page, or build it yourself as described below.
+- PowerShell, the default terminal on Windows 11, needs the leading `.\`. The same goes for every `ohmseek`, `totem_pfc` and `ohmseek_ac` command below.
 
 Open `buck.html` in a browser. The schematic is on top and the waveforms are below. Click a waveform to set the time; conducting devices turn red. Drag sideways to zoom in time, drag vertically to zoom in amplitude, and drag signals from the list or the schematic onto the plot.
 
