@@ -290,9 +290,18 @@ pub fn bin_sinc(w: f64, period: i64, samples: usize) -> f64 {
     if x.abs() < 1e-8 { 1.0 - x * x / 6.0 } else { x.sin() / x }
 }
 
+/// 扫频要周期稳态，传输线的历史波形不在状态里，还算不了
+pub(crate) fn no_lines(c: &Circuit) -> Result<(), String> {
+    match c.lines.first() {
+        Some(l) => Err(tr!("扫频和小信号模型还不支持传输线（{}）", "frequency response does not support transmission lines ({}) yet", l.name)),
+        None => Ok(()),
+    }
+}
+
 /// 扫频。progress 每算完一个频点回调一次。
 pub fn run(cfg: &Cfg, mut progress: impl FnMut(&Point)) -> Result<Vec<Point>, String> {
     let c0 = Circuit::parse(&cfg.netlist)?;
+    no_lines(&c0)?;
     let pt = to_ticks(base_period(&c0, cfg.period)?);
     let fs = 1.0 / from_ticks(pt);
     match (&cfg.inject, &cfg.pwm, &cfg.ctl) {

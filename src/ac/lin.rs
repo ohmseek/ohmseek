@@ -77,6 +77,7 @@ impl LinModel {
             return Err(tr!("第 2 层只做开环占空比输入：要 pwm、inject duty、不带 ctl", "lin only handles an open-loop duty input: it needs pwm and inject duty, without ctl"));
         }
         let c = Circuit::parse(&cfg.netlist)?;
+        super::sweep::no_lines(&c)?;
         let pt = to_ticks(base_period(&c, cfg.period)?);
         let outs: Vec<usize> = cfg.outs.iter().map(|o| probe_idx(&c, o)).collect::<Result<_, _>>()?;
         let mut sys = Sys::new(&c, pt, cfg.samples, make_ctl(&c, cfg, pt)?)?;

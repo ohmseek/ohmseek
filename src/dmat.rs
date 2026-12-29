@@ -127,6 +127,48 @@ impl DMat {
     }
 }
 
+/// 反复左乘用的矩阵：零多的按行压缩（传输线把电路切成互不相连的小块，e^{Ah} 里九成以上是 0），其余照旧稠密
+#[derive(Clone, Debug)]
+pub enum Op {
+    Dense(DMat),
+    Sparse { ptr: Vec<u32>, idx: Vec<u32>, val: Vec<f64> },
+}
+
+impl Op {
+    pub fn sparse(m: &DMat) -> Self {
+        let (mut ptr, mut idx, mut val) = (vec![0u32], vec![], vec![]);
+        for i in 0..m.r {
+            for (j, &v) in m.a[i * m.c..(i + 1) * m.c].iter().enumerate() {
+                if v != 0.0 {
+                    idx.push(j as u32);
+                    val.push(v);
+                }
+            }
+            ptr.push(idx.len() as u32);
+        }
+        Op::Sparse { ptr, idx, val }
+    }
+    pub fn matvec(&self, x: &[f64]) -> Vec<f64> {
+        match self {
+            Op::Dense(m) => m.matvec(x),
+            Op::Sparse { ptr, idx, val } => ptr
+                .windows(2)
+                .map(|w| {
+                    let r = w[0] as usize..w[1] as usize;
+                    idx[r.clone()].iter().zip(&val[r]).map(|(&j, v)| v * x[j as usize]).sum()
+                })
+                .collect(),
+        }
+    }
+    /// 占的内存（字节）
+    pub fn bytes(&self) -> usize {
+        match self {
+            Op::Dense(m) => m.a.len() * 8,
+            Op::Sparse { ptr, idx, val } => (ptr.len() + idx.len()) * 4 + val.len() * 8,
+        }
+    }
+}
+
 /// 2 的幂（精确缩放用）：最接近 1/v 的 2^k
 fn pow2_inv(v: f64) -> f64 {
     if v > 0.0 && v.is_finite() { 2f64.powi(-(v.log2().round() as i32)) } else { 1.0 }

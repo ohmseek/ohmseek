@@ -25,6 +25,8 @@
 //! G  G1  a b 0.5*i(L1) [min=] [max=]      受控电流源：从 a 经过它流向 b 的电流 = 表达式，可限幅
 //!                                        运放就是 E U1 out 0 1e5*v(p,n) min=0 max=5
 //! K  T   9:1:1  a b  s1 ct  ct s2         理想多绕组变压器（Lm = ∞，励磁另接电感），每绕组 p m，p 是同名端
+//! W  T1  a 0  b 0  z0=50 td=1n [ic=0]     无损传输线：两端各一对节点（信号、参考），特征阻抗、单程延时；ic = 开始时线上的电压。
+//!                                        i(T1.1)、i(T1.2) = 从信号端流进线里的电流；两端的参考之间没有连接
 //! GATE HS1 period=10u on=5.225u off=9.775u   门极：一个周期内 [on, off) 导通（on > off 表示跨周期）
 //!                                        period > 0；0 ≤ on, off ≤ period（= period 等同 0）；
 //!                                        on == off 是 0 % 占空比（常关），on=0 off=period 是 100 %（常开）
@@ -39,7 +41,7 @@
 //! 解析规则（写错就报错，报行号和元件名，不静默忽略）：
 //! - 地：`0` 和 `gnd`（不分大小写：GND、Gnd 都是地）。
 //! - 每种元件只认上面列出的键（R、K 没有键；C 只有 ic；L 有 ic sat；V 只有 amp f ph；D 有 vf ron；S、T 有 gate ron vf；
-//!   M 有 gate ron vf rd coss single；E、G 有 min max；GATE 有 period on off），不认识的键、重复的键、多余的不带 = 的 token 都报错
+//!   M 有 gate ron vf rd coss single；E、G 有 min max；W 有 z0 td ic；GATE 有 period on off），不认识的键、重复的键、多余的不带 = 的 token 都报错
 //!   （`ron = 0.16` 等号两边不能有空格）。
 //! - 元件名（含 M 拆出的 `名字.ch` / `名字.d` / `名字.coss`）、门极名、`.probe` 名各自不能重名；
 //!   `.probe` 名也不能和自动探针 v(…)、i(…) 重名。
@@ -53,6 +55,7 @@
 //!
 //! 外部输入 u = [1; sin ω₁t; cos ω₁t; …]：常数 1 之后每个交流源一对振荡器状态，du/dt = Ω·u（旋转），
 //! 和电路状态一起进 e^{Ah}，正弦源也是分段精确的。b 因此是 n×nu 矩阵（第 0 列直流）。
+//! 传输线每个端口再加四个：到达的波在一段时间里的三次多项式（见 sim/line.rs）。
 
 use crate::dmat::{left_null, solve, sym_eig, DMat, NOISE};
 use std::collections::HashMap;
@@ -317,6 +320,18 @@ pub struct Dep {
     lim: Vec<(f64, f64, usize)>,
 }
 
+/// 无损传输线
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub name: String,
+    pub z0: f64,
+    pub td: f64,
+    /// 开始时线上的电压
+    pub ic: f64,
+    /// 两个端口：(信号节点, 参考节点, 电流在 z 里的下标)，电流流进线里为正
+    pub ports: [(usize, usize, usize); 2],
+}
+
 /// 一个限幅的判据：sign·(表达式 − level) > 0 就是到顶（底）了
 #[derive(Clone, Copy, Debug)]
 pub struct Limit {
@@ -336,7 +351,7 @@ pub struct Knee {
 /// 网表里的一个元件原样（MOSFET 不拆），画电路图用
 #[derive(Clone, Debug)]
 pub struct Part {
-    pub kind: char,         // R L C V D S T M K
+    pub kind: char,         // R L C V D S T M K E G W
     pub name: String,
     pub nodes: Vec<String>, // 按网表顺序；地统一写成 0
     pub text: String,       // 图上的参数标注：数值 / 门极名 / 匝比
@@ -377,7 +392,7 @@ pub struct Circuit {
     pub nodes: Vec<String>, // 下标 0 = 地
     pub n: usize,           // 未知量个数 N
     pub nd: usize,          // 状态个数（不含外部输入 u）
-    pub nu: usize,          // 外部输入个数：1（常数）+ 2 × 交流源个数
+    pub nu: usize,          // 外部输入个数：1（常数）+ 2 × 交流源个数 + 8 × 传输线条数
     pub omega: Vec<f64>,    // 各交流源角频率
     pub switches: Vec<Switch>,
     pub gates: Vec<Gate>,
@@ -390,6 +405,10 @@ pub struct Circuit {
     pub deps: Vec<Dep>,
     /// 各受控源的限幅，第 j 个对应第 switches.len() + knees.len() + j 位
     pub limits: Vec<Limit>,
+    pub lines: Vec<Line>,
+    /// 传输线的输入从 u 的第几个开始；多项式的时间单位（s）
+    pub wave0: usize,
+    pub wave_h: f64,
     pub parts: Vec<Part>,
     pub watch: Vec<usize>,
     pub period: Option<f64>,
@@ -455,6 +474,7 @@ fn allowed_keys(kw: &str) -> &'static [&'static str] {
         "S" | "T" => &["gate", "ron", "vf"],
         "M" => &["gate", "ron", "vf", "rd", "coss", "single"],
         "E" | "G" => &["min", "max"],
+        "W" => &["z0", "td", "ic"],
         "GATE" => &["period", "on", "off"],
         _ => &[],
     }
@@ -498,6 +518,7 @@ enum Raw {
     T(String, String, String, f64, f64, String), // 晶闸管：name a k ron vf gate
     Dep(char, String, String, String, String, Option<f64>, Option<f64>, usize), // 受控源：E/G name a b 表达式 min max 行号
     K(String, Vec<f64>, Vec<(String, String)>),
+    W(String, [String; 4], f64, f64, f64), // 传输线：name 节点 z0 td ic
 }
 
 impl Circuit {
@@ -544,7 +565,7 @@ impl Circuit {
             let opts = |from: usize| kv(tok.get(from..).unwrap_or(&[]), allowed_keys(&kw)).map_err(|e| errn(&e));
             let lno = ln + 1;
             match kw.as_str() {
-                "R" | "C" | "L" | "V" | "D" | "S" | "T" | "M" | "K" | "E" | "G" if tok.len() >= 2 => {
+                "R" | "C" | "L" | "V" | "D" | "S" | "T" | "M" | "K" | "E" | "G" | "W" if tok.len() >= 2 => {
                     claim(&mut elem_ln, crate::lang::pick("元件", "element"), tok[1], lno).map_err(|e| err(&e))?;
                     if kw == "M" {
                         for suf in ["ch", "d", "coss"] {
@@ -662,6 +683,22 @@ impl Circuit {
                     }
                     raws.push(Raw::Dep(kw.chars().next().unwrap(), tok[1].into(), tok[2].into(), tok[3].into(), ex.join(" "), lo, hi, lno));
                 }
+                "W" => {
+                    if tok.len() < 6 || tok[2..6].iter().any(|t| t.contains('=')) {
+                        return Err(err(&tr!("格式：W 名字 端1信号 端1参考 端2信号 端2参考 z0= td= [ic=]（没有单独的参考就写 0）", "format: W NAME A REF_A B REF_B z0= td= [ic=] (write 0 for a grounded reference)")));
+                    }
+                    let o = opts(6)?;
+                    let g = |k: &str| o.get(k).ok_or_else(|| errn(&tr!("传输线要 {k}=", "a transmission line needs {k}="))).and_then(|s| num(s));
+                    let (z0, td) = (g("z0")?, g("td")?);
+                    if !(z0 > 0.0 && z0.is_finite()) {
+                        return Err(errn(&tr!("z0={z0:e} 必须 > 0", "z0={z0:e} must be > 0")));
+                    }
+                    if !(1e-14..=1.0).contains(&td) {
+                        return Err(errn(&tr!("td={td:e} s 要在 10 fs 到 1 s 之间", "td={td:e} s must be between 10 fs and 1 s")));
+                    }
+                    let ic = o.get("ic").map_or(Ok(0.0), |s| num(s))?;
+                    raws.push(Raw::W(tok[1].into(), [2, 3, 4, 5].map(|k| tok[k].to_string()), z0, td, ic));
+                }
                 "GATE" => {
                     if tok.len() < 3 {
                         return Err(err(&tr!("格式：GATE 名字 period= on= off=，或 GATE 名字 ext", "format: GATE NAME period= on= off=, or GATE NAME ext")));
@@ -716,9 +753,9 @@ impl Circuit {
                 _ => return Err(err(&tr!("不认识的元件类型", "unknown element type"))),
             }
             // 走到这里这一行已经通过检查
-            if ["R", "L", "C", "V", "D", "S", "T", "M", "K", "E", "G"].contains(&kw.as_str()) {
+            if ["R", "L", "C", "V", "D", "S", "T", "M", "K", "E", "G", "W"].contains(&kw.as_str()) {
                 let key = |k: &str| tok.iter().find_map(|t| t.split_once('=').filter(|(a, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v));
-                let nodes = if kw == "K" { &tok[3..] } else { &tok[2..4] };
+                let nodes = match kw.as_str() { "K" => &tok[3..], "W" => &tok[2..6], _ => &tok[2..4] };
                 let text = match kw.as_str() {
                     "R" | "L" | "C" => tok[4].to_string(),
                     "V" => match (key("amp"), key("f")) {
@@ -727,6 +764,7 @@ impl Circuit {
                     },
                     "S" | "T" | "M" => key("gate").unwrap_or("").to_string(),
                     "K" => tok[2].to_string(),
+                    "W" => format!("{}Ω {}s", key("z0").unwrap_or(""), key("td").unwrap_or("")),
                     "E" | "G" => tok[4..].iter().filter(|t| !t.contains('=')).copied().collect::<Vec<_>>().join(" "),
                     _ => String::new(),
                 };
@@ -820,6 +858,11 @@ impl Circuit {
                     b.wn = wn.iter().map(|(p, m)| (node(p), node(m))).collect();
                     bs.push(b);
                 }
+                Raw::W(n, nd, z0, td, ic) => {
+                    let mut b = mk('W', n, 0, 0, *z0, *td, None, Some(*ic));
+                    b.wn = vec![(node(&nd[0]), node(&nd[1])), (node(&nd[2]), node(&nd[3]))];
+                    bs.push(b);
+                }
             }
         }
         let elems: Vec<Elem> = bs.iter().filter(|b| matches!(b.kind, 'R' | 'C' | 'L' | 'V' | 'E' | 'G'))
@@ -834,6 +877,7 @@ impl Circuit {
                 'L' | 'V' | 'S' | 'E' | 'G' => 1,
                 'R' if b.v < R_BRANCH => 1,
                 'K' => b.turns.len(),
+                'W' => 2,
                 _ => 0,
             };
             br_of.push((nn + nbr..nn + nbr + cnt).collect());
@@ -841,7 +885,11 @@ impl Circuit {
         }
         let n = nn + nbr;
         let omega: Vec<f64> = bs.iter().filter_map(|b| b.ac.map(|(_, f, _)| 2.0 * std::f64::consts::PI * f)).collect();
-        let nu = 1 + 2 * omega.len();
+        let wave0 = 1 + 2 * omega.len();
+        let nu = wave0 + 8 * bs.iter().filter(|b| b.kind == 'W').count();
+        // 多项式的时间单位取最短的延时：每段不超过它，系数和电压一个量级
+        let wave_h = bs.iter().filter(|b| b.kind == 'W').map(|b| b.vf).fold(f64::INFINITY, f64::min);
+        let mut lines: Vec<Line> = vec![];
         let mut e = DMat::zeros(n, n);
         let mut m = DMat::zeros(n, n);
         let mut bv = DMat::zeros(n, nu);
@@ -979,6 +1027,22 @@ impl Circuit {
                     }
                     at_rows.push(brs[0]);
                     cons_cols.extend(brs.iter().copied());
+                }
+                'W' => {
+                    let mut ports = [(0, 0, 0); 2];
+                    for (k, &(p, q)) in b.wn.iter().enumerate() {
+                        let r = br_of[bi][k];
+                        // 0 = (v_p − v_q) − Z0·i − 到达的波
+                        stamp_leave(&mut m, p, r, 1.0);
+                        stamp_leave(&mut m, q, r, -1.0);
+                        if let Some(c) = vi(p) { m.add(r, c, 1.0); }
+                        if let Some(c) = vi(q) { m.add(r, c, -1.0); }
+                        m.set(r, r, -b.v);
+                        bv.set(r, wave0 + 8 * lines.len() + 4 * k, -1.0);
+                        ports[k] = (p, q, r);
+                        probes.push(pz(format!("i({}.{})", b.name, k + 1), vec![(r, 1.0)]));
+                    }
+                    lines.push(Line { name: b.name.clone(), z0: b.v, td: b.vf, ic: b.ic.unwrap_or(0.0), ports });
                 }
                 _ => unreachable!(),
             }
@@ -1185,6 +1249,11 @@ impl Circuit {
         for k in 0..omega.len() {
             x0[nd + 2 + 2 * k] = 1.0; // cos(0) = 1
         }
+        for (k, l) in lines.iter().enumerate() {
+            for j in 0..2 {
+                x0[nd + wave0 + 8 * k + 4 * j] = l.ic;
+            }
+        }
         let mut vnode = vec![0.0; nn];
         let mut given = vec![false; nn];                     // 网表写明了初值的节点
         // .ic 只接受 v(节点) 和 i(电感)：命名探针、其他支路电流以前只取线性组合第一项、丢系数（还可能把节点下标
@@ -1354,7 +1423,7 @@ impl Circuit {
             }
         }
         Ok(Circuit {
-            title, nodes, n, nd, nu, omega, switches, gates, mosfets, probes, elems, sats, knees, deps, limits, parts: vec![], watch, period, x0, notes,
+            title, nodes, n, nd, nu, omega, switches, gates, mosfets, probes, elems, sats, knees, deps, limits, lines, wave0, wave_h, parts: vec![], watch, period, x0, notes,
             e: t.transpose().matmul(&e).matmul(&t), m0: m, gt, b0: bv, t, d_idx, a_idx, a_rows, rows2, c_idx: cons_cols, nr: r, crows: cons_rows,
         })
     }
@@ -1427,6 +1496,13 @@ impl Circuit {
         for (k, &w) in self.omega.iter().enumerate() {
             om.set(1 + 2 * k, 2 + 2 * k, w);
             om.set(2 + 2 * k, 1 + 2 * k, -w);
+        }
+        // 到达的波 Σ y_k·(t/wave_h)^k：dy_k/dt = (k+1)·y_{k+1}/wave_h
+        for j in 0..2 * self.lines.len() {
+            for k in 0..3 {
+                let i = self.wave0 + 4 * j + k;
+                om.set(i, i + 1, (k + 1) as f64 / self.wave_h);
+            }
         }
         // K = M_aa⁻¹ [M_ad | b_a]
         let mut rhs = DMat::zeros(na, nx);

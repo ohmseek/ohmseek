@@ -1,0 +1,21 @@
+* 传输线反射：3.3 V 驱动器（内阻 20 Ω）经两根 50 Ω、1 ns 的走线接到高阻输入；一根直接连，远端冲到 4.71 V，一根在源端串 30 Ω，不过冲
+* Transmission line reflections: a 3.3 V driver (20 ohm) feeds high-impedance inputs over two 50 ohm, 1 ns traces; the direct one overshoots to 4.71 V, the one with a 30 ohm series resistor does not
+*
+* 跑法 / run: ohmseek examples/analog/line_reflection.cir --tend 40n --out line_reflection.csv --html line_reflection.html
+
+V  Vdd  vdd 0  3.3
+S  S1   vdd o  gate=HI ron=20
+S  S2   o 0    gate=LO ron=20
+W  T1   o 0  a 0  z0=50 td=1n
+R  Ra   a 0    1meg
+S  S3   vdd p  gate=HI ron=20
+S  S4   p 0    gate=LO ron=20
+R  Rs   p q    30
+W  T2   q 0  b 0  z0=50 td=1n
+R  Rb   b 0    1meg
+GATE HI period=40n on=1n off=21n
+GATE LO period=40n on=21n off=1n
+.probe Va = v(a)
+.probe Vb = v(b)
+.probe Vdrv = v(o)
+.period 40n

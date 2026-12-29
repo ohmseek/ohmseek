@@ -96,6 +96,9 @@ impl<'c> Sim<'c> {
     /// 从当前时刻开始能量对账
     pub fn energy_start(&mut self) -> Result<(), String> {
         let c = self.c;
+        if !c.lines.is_empty() {
+            return Err(tr!("能量对账还不支持传输线", "the energy balance does not support transmission lines yet"));
+        }
         let mut exprs: Vec<Vec<(usize, f64)>> = vec![];
         let pidx = |nm: &str| c.probe_index(nm).ok_or_else(|| tr!("能量对账：没有探针 {nm}", "energy balance: no probe {nm}"));
         // 节点电压探针按节点顺序排在最前：v(节点 k) = 探针 k − 1

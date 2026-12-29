@@ -145,6 +145,10 @@ fn pins(p: &Part, w: &Place) -> Vec<Pt> {
         }
         return v;
     }
+    if p.kind == 'W' {
+        let s = if o == "-h" { -1.0 } else { 1.0 };
+        return vec![(-2.0 * s, -1.0), (-2.0 * s, 1.0), (2.0 * s, -1.0), (2.0 * s, 1.0)];
+    }
     match o {
         "-v" => vec![(0.0, 2.0), (0.0, -2.0)],
         "h" => vec![(-2.0, 0.0), (2.0, 0.0)],
@@ -249,7 +253,7 @@ pub fn drawing(c: &Circuit, text: Option<&str>) -> Result<String, String> {
         let w = &at[&p.name];
         let o = w.at;
         for (nd, q) in nds.iter().zip(pins(p, w)) {
-            let out = if p.kind == 'K' || w.dir.ends_with('h') { (q.0.signum(), 0.0) } else { (0.0, q.1.signum()) };
+            let out = if p.kind == 'K' || p.kind == 'W' || w.dir.ends_with('h') { (q.0.signum(), 0.0) } else { (0.0, q.1.signum()) };
             pin.push((nd, (o.0 + q.0, o.1 + q.1), out));
         }
     }

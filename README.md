@@ -75,7 +75,7 @@ cargo test --release
 | 图腾柱 PFC 的开关细节 | 同上，看峰值附近 100 µs 里每次开关动作 | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --trace 0.305 0.3051 --out pfc_sw.csv --html pfc_sw.html` |
 | 环路扫频 | 同步 Buck 的开环传函和环路增益 | 见 [docs/ac.md](docs/ac.md) |
 
-另外还有 57 个常见电路，分直流变换、PFC、整流、逆变和模拟电路五类，约一半是 C 代码闭环控制，都和手算公式核对过：见 [examples/README.md](examples/README.md)。
+另外还有 58 个常见电路，分直流变换、PFC、整流、逆变和模拟电路五类，约一半是 C 代码闭环控制，都和手算公式核对过：见 [examples/README.md](examples/README.md)。
 
 ### 控制算法用 C 写
 
@@ -115,7 +115,7 @@ R  RL   vo 0   2.5
 .period 5u
 ```
 
-元件有 `V`（直流 / 交流源）、`R`、`C`、`L`（可带饱和曲线）、`D`（二极管）、`S`（开关）、`T`（晶闸管）、`M`（MOSFET：沟道 + 体二极管 + Coss）、`K`（理想多绕组变压器）、`E` / `G`（受控电压源 / 电流源，可限幅，能当运放）、`GATE`（周期门极，或 `ext` 由控制器驱动）。数值后缀 `f p n u m k meg g`。完整语法见 [AGENTS.md](AGENTS.md)，写错会报行号和原因。
+元件有 `V`（直流 / 交流源）、`R`、`C`、`L`（可带饱和曲线）、`D`（二极管）、`S`（开关）、`T`（晶闸管）、`M`（MOSFET：沟道 + 体二极管 + Coss）、`K`（理想多绕组变压器）、`E` / `G`（受控电压源 / 电流源，可限幅，能当运放）、`W`（无损传输线：特征阻抗加延时）、`GATE`（周期门极，或 `ext` 由控制器驱动）。数值后缀 `f p n u m k meg g`。完整语法见 [AGENTS.md](AGENTS.md)，写错会报行号和原因。
 
 ## 电路图从哪来
 

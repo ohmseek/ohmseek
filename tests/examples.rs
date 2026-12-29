@@ -87,6 +87,8 @@ const CASES: &[(&str, &str, &str, &str, f64, f64, f64)] = &[
     ("rectifier/thyristor_2pulse", "--tend 0.2 --from 0.16", "Idc", "avg", 10.163502165734426, 0.005, 0.0), // (2/pi*Vpk*cos(alpha) - 2*Vf)/R
     ("rectifier/thyristor_6pulse", "--tend 0.2 --from 0.16", "Idc", "avg", 90.31358154179952, 0.005, 0.0), // (3*sqrt(2)/pi*VLL*cos(alpha) - 2*Vf)/(R + 3*w*Ls/pi)
     ("analog/sallen_key", "--tend 3m", "Vo", "max", 1.0432139182637723, 0.002, 0.0), // 1 + exp(-pi)
+    ("analog/line_reflection", "--tend 40n", "Va", "max", 4.714285714285714, 0.001, 0.0), // 2*Vdd*Z0/(Z0+Ron)
+    ("analog/line_reflection", "--tend 40n", "Vb", "max", 3.3, 0.001, 0.0), // Vdd
     ("dcdc/buck_type3", "--ctl examples/dcdc/buck_type3.c --tend 2.5m", "Vo", "avg", 3.3, 0.005, 0.0022), // Vref*(1+R1/Rb)
     ("dcdc/buck_type3", "--ctl examples/dcdc/buck_type3.c --tend 2.5m", "Vo", "max", 3.3, 0.02, 0.0), // Vref*(1+R1/Rb)
     ("inverter/mmc_leg", "--ctl examples/inverter/mmc_leg.c --tend 0.6 --trace 0.58 0.6", "Io", "rms", 9.947963282559831, 0.015, 0.4), // V/|R + jw(L + La/2)|

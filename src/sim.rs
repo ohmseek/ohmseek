@@ -20,11 +20,12 @@
 //! 每次开关状态变化后跑一致性检查（settle），直到所有二极管的状态和电压电流自洽。
 
 use crate::circuit::{Bits, Circuit, Ctl, ModeSys};
-use crate::dmat::{eigvals, expm, solve, DMat};
+use crate::dmat::{eigvals, expm, solve, DMat, Op};
 use std::collections::HashMap;
 
 mod checks;
 mod energy;
+mod line;
 pub use checks::{t_max, ticks_checked, PssResult, MAX_TICKS};
 use checks::{pss_floor, PssMonitor, PssStep};
 pub use energy::EnergyReport;
@@ -74,8 +75,19 @@ pub struct ModeEntry {
     floating: bool,
     /// 这个开关组合的子步上限（刻度）：min(hmax, osc_step)，hot 缓存的就是这一步
     step: i64,
-    hot: FastMap<i64, DMat>,
-    pow: Vec<Option<DMat>>,
+    hot: FastMap<i64, Op>,
+    pow: Vec<Option<Op>>,
+    /// 传输线各端口送出的波和它的变化率，对 [x;u] 的行
+    wave: Option<(Op, Op)>,
+    /// 有传输线时 sys.a 的压缩形式
+    rate: Option<Op>,
+}
+
+impl ModeEntry {
+    /// 没有传输线的电路一律稠密，求和顺序不变
+    fn op(&self, m: DMat) -> Op {
+        if self.wave.is_some() { Op::sparse(&m) } else { Op::Dense(m) }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -130,6 +142,8 @@ pub struct Stats {
     pub gate_events: u64,
     pub diode_events: u64,
     pub zero_crossings: u64,
+    /// 传输线上的台阶到达端口
+    pub line_events: u64,
     pub root_iters: u64,
     pub expm_calls: u64,
     pub matvecs: u64,
@@ -245,6 +259,7 @@ pub struct Sim<'c> {
     yield_rel: f64,
     /// 能量对账（energy_start 打开，energy_stop 取结果）
     energy: Option<energy::Energy>,
+    lines: Option<line::Lines>,
 }
 
 /// 各开关组合的矩阵缓存超过这么多字节就清空重来。门极多、状态多的电路走过的组合可以有几万个，不清会把内存吃光；
@@ -388,10 +403,12 @@ impl<'c> Sim<'c> {
             yield_resid: yield_env.unwrap_or(YIELD_RESID),
             yield_rel: if yield_env.is_some() { 0.0 } else { YIELD_REL },
             energy: None,
+            lines: None,
         };
         sim.s.bits = sim.gate_bits(0);
         sim.settle()?;
         sim.reset_signs()?;
+        sim.lines_init()?;
         Ok(sim)
     }
 
@@ -456,6 +473,7 @@ impl<'c> Sim<'c> {
     pub fn resettle(&mut self) -> Result<(), String> {
         self.dcache = None;
         self.settle()?;
+        self.lines_mark();
         self.reset_signs()
     }
 
@@ -525,7 +543,13 @@ impl<'c> Sim<'c> {
                 Ok(s) => (s, false),
                 Err(e) => (self.c.mode_leak(bits, G_FLOAT).map_err(|_| e)?, true),
             };
-            let osc = osc_step(&sys.a);
+            // 传输线的输入是多项式，没有振荡；四重零特征值算出来带舍入，会被当成振荡，去掉再算
+            let osc = if self.c.lines.is_empty() {
+                osc_step(&sys.a)
+            } else {
+                let keep: Vec<usize> = (0..self.c.nd + self.c.wave0).collect();
+                osc_step(&sys.a.sub(&keep, &keep))
+            };
             if osc < MIN_OSC {
                 // 不停下的话每步只走一两个刻度，看起来像挂住
                 return Err(tr!("开关组合 [{}] 下的振荡快到时间刻度分不开（{:.1e} s 转过 1 rad）：检查有没有特别小的电感或电容", "switch state [{}] oscillates faster than the time resolution (1 rad in {:.1e} s): check for an extremely small inductor or capacitor", self.c.describe_bits(bits), from_ticks(osc)));
@@ -537,7 +561,9 @@ impl<'c> Sim<'c> {
             let cons = sys.cons.as_ref().map_or(0, |(c, p)| bytes(c) + bytes(p));
             self.cached += bytes(&sys.a) + bytes(&sys.z) + bytes(&sys.p) + cons;
             self.built += 1;
-            self.modes.insert(bits, ModeEntry { sys, floating, step, hot: FastMap::default(), pow: vec![None; LEVELS] });
+            let wave = self.wave_rows(&sys.z, &sys.a);
+            let rate = wave.is_some().then(|| Op::sparse(&sys.a));
+            self.modes.insert(bits, ModeEntry { sys, floating, step, hot: FastMap::default(), pow: vec![None; LEVELS], wave, rate });
         }
         Ok(())
     }
@@ -547,14 +573,21 @@ impl<'c> Sim<'c> {
     }
 
     /// e^{A·TICK·2^k}（按需算、缓存）
-    fn pow_mat(&mut self, bits: Bits, k: usize) -> &DMat {
+    fn pow_mat(&mut self, bits: Bits, k: usize) -> &Op {
         let me = self.modes.get_mut(&bits).unwrap();
         if me.pow[k].is_none() {
             self.stats.expm_calls += 1;
-            me.pow[k] = Some(expm(&me.sys.a, TICK * (1u64 << k) as f64));
-            self.cached += bytes(&me.sys.a);
+            let e = me.op(expm(&me.sys.a, TICK * (1u64 << k) as f64));
+            self.cached += e.bytes();
+            me.pow[k] = Some(e);
         }
         me.pow[k].as_ref().unwrap()
+    }
+
+    /// d[x;u]/dt
+    fn rate(&self, bits: Bits, x: &[f64]) -> Vec<f64> {
+        let me = &self.modes[&bits];
+        me.rate.as_ref().map_or_else(|| me.sys.a.matvec(x), |a| a.matvec(x))
     }
 
     /// 走 n 个刻度：hmax 子步用整块缓存，其余按二进制位连乘
@@ -563,8 +596,8 @@ impl<'c> Sim<'c> {
         if n == me.step {
             if !me.hot.contains_key(&n) {
                 self.stats.expm_calls += 1;
-                let e = expm(&me.sys.a, from_ticks(n));
-                self.cached += bytes(&e);
+                let e = me.op(expm(&me.sys.a, from_ticks(n)));
+                self.cached += e.bytes();
                 me.hot.insert(n, e);
             }
             self.stats.matvecs += 1;
@@ -1131,6 +1164,7 @@ impl<'c> Sim<'c> {
         self.unlatch()?;
         self.s.bits = self.gate_bits(self.s.bits);
         self.settle()?;
+        self.lines_mark();
         self.reset_signs()?;
         self.stats.gate_events += 1;
         if self.trace {
@@ -1157,6 +1191,10 @@ impl<'c> Sim<'c> {
         let mut last_ev = i64::MIN;
         while self.s.tk < end {
             self.check_finite()?; // 上一子步发散到 NaN / Inf 就停
+            if self.lines.as_ref().is_some_and(|l| self.s.tk >= l.until) {
+                self.lines_load()?;
+                continue;
+            }
             let tg = self.s.next_edge.iter().map(|e| e.0).min().unwrap_or(i64::MAX);
             if self.s.tk >= tg {
                 self.gate_event(tg)?;
@@ -1188,13 +1226,16 @@ impl<'c> Sim<'c> {
             let step = self.modes[&bits].step;
             let hcap = if self.rec.is_some() && self.post_h > 0 { self.post_h.min(step) } else { step };
             let mut n = (tstop - self.s.tk).min(hcap);
+            if let Some(l) = &self.lines {
+                n = n.min(l.until - self.s.tk).min(l.step);
+            }
             let x = std::mem::take(&mut self.s.x);
             // 起点的判据值 / 变化率：上一子步终点算过就直接用
             let (g0v, m0v) = match self.dcache.take() {
                 Some((b, xc, g, m)) if b == bits && xc == x => (g, m),
                 _ => {
                     self.stats.matvecs += 1;
-                    let d0 = self.sys(bits).a.matvec(&x);
+                    let d0 = self.rate(bits, &x);
                     self.guard_rates(bits, &x, &d0)
                 }
             };
@@ -1202,7 +1243,7 @@ impl<'c> Sim<'c> {
                 vec![]
             } else {
                 self.stats.matvecs += 1;
-                let d0 = self.sys(bits).a.matvec(&x);
+                let d0 = self.rate(bits, &x);
                 cmps.iter().map(|&k| (self.cmp_val(bits, k, &x, self.s.tk), self.cmp_rate(bits, k, &d0))).collect()
             };
             let mut x1;
@@ -1212,6 +1253,10 @@ impl<'c> Sim<'c> {
             loop {
                 x1 = self.advance(bits, n, &x);
                 self.stats.substeps += 1;
+                if !self.lines_ok(bits, n, &x, &x1) {
+                    n = self.lines.as_ref().unwrap().step;
+                    continue;
+                }
                 // 找越界
                 cands = self.diode_cands(bits, &x1);
                 cands.extend(cmps.iter().filter(|&&k| self.cmp_val(bits, k, &x1, self.s.tk + n) > 0.0).map(|&k| Guard::C(k)));
@@ -1235,7 +1280,7 @@ impl<'c> Sim<'c> {
                     break;
                 }
                 self.stats.matvecs += 1;
-                let d1 = self.sys(bits).a.matvec(xe);
+                let d1 = self.rate(bits, xe);
                 let (g1v, m1v) = self.guard_rates(bits, xe, &d1);
                 let t1v: Vec<f64> = self.c.switches.iter().enumerate()
                     .map(|(i, sw)| if matches!(sw.ctl, Ctl::Diode) { self.diode_tol(bits, i, bits >> i & 1 == 1, xe) } else { 0.0 })
@@ -1283,6 +1328,7 @@ impl<'c> Sim<'c> {
                 }
                 self.s.x = x1;
                 self.set_tk(self.s.tk + n);
+                self.lines_mark();
                 self.record(0, -1);
                 if self.post_h > 0 {
                     self.post_h *= 4;
@@ -1305,6 +1351,7 @@ impl<'c> Sim<'c> {
             }
             self.s.x = xe;
             self.set_tk(self.s.tk + tau);
+            self.lines_mark();
             if self.trace {
                 eprintln!("[trace] t={:.15e} tau={} ticks n={} guard={:?} bits={} cands={:?}",
                     self.s.t, tau, n, g, self.c.describe_bits(bits), cands);
@@ -1334,6 +1381,7 @@ impl<'c> Sim<'c> {
                     self.record(1, -1);
                     self.s.bits = bits ^ 1 << (self.c.switches.len() + j);
                     self.settle()?;
+                    self.lines_mark();
                     self.reset_signs()?;
                     self.stats.diode_events += 1;
                     self.record(2, -1);
@@ -1342,6 +1390,7 @@ impl<'c> Sim<'c> {
                     self.record(1, -1);
                     self.s.bits = if on { bits & !(1 << i) } else { self.turn_on(bits, i) };
                     self.settle()?;
+                    self.lines_mark();
                     self.reopened = (on && self.s.bits >> i & 1 == 1).then_some((i, self.s.tk));
                     self.reset_signs()?;
                     self.stats.diode_events += 1;
@@ -1373,6 +1422,9 @@ impl<'c> Sim<'c> {
     /// 没收敛也返回 Ok（调用方看 converged）；打靶周期不是各门极周期、交流源周期的整数倍
     /// （check_pss_period）、雅可比奇异、仿真出错时返回 Err。
     pub fn pss_with(&mut self, period: f64, warm: usize, tol: f64, maxit: usize) -> Result<PssResult, String> {
+        if let Some(l) = self.c.lines.first() {
+            return Err(tr!("--pss 还不支持传输线（{}）：用 --tend 从初值跑到稳定，再用 --from 取后面一段", "--pss does not support transmission lines ({}) yet: run a transient with --tend until it settles and record the last part with --from", l.name));
+        }
         self.check_pss_period(period)?;
         let pt = to_ticks(period);
         let rec = self.rec.take();
