@@ -169,8 +169,9 @@ fn scrub(text: &str, argv: &[String]) -> String {
     let show = |p: PathBuf| p.to_string_lossy().into_owned();
     let mut dirs: Vec<(String, &str)> = vec![];
     for a in argv {
-        if let Some(d) = Path::new(a).parent().filter(|_| a.contains(['/', '\\'])) {
-            dirs.push((d.to_string_lossy().into_owned(), ""));
+        // 不用 Path：Linux 上它不把反斜杠当分隔符。盘符和根目录不算文件夹
+        if let Some(d) = a.rfind(['/', '\\']).map(|i| &a[..i]).filter(|d| !d.is_empty() && !d.ends_with(':')) {
+            dirs.push((d.to_string(), ""));
         }
     }
     dirs.extend(std::env::current_dir().ok().map(|p| (show(p), "")));
