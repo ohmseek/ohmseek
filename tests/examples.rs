@@ -142,6 +142,11 @@ const CASES: &[(&str, &str, &str, &str, f64, f64, f64)] = &[
     ("analog/opamp_basics", "--tend 2m", "Vo3", "avg", 5.0, 0.003, 0.0), // R6/R5*Vref
     ("analog/triangle_generator", "--tend 1m --from 0.5m", "Vtri", "max", 5.0, 0.01, 0.0), // Vsat*R1/R2
     ("analog/triangle_generator", "--tend 1m --from 0.5m", "Vsq", "rms", 10.0, 0.01, 0.0), // Vsat
+    ("inverter/hvdc_mmc", "--ctl examples/inverter/hvdc_mmc.c --tend 0.26 --trace 0.24 0.241", "Vdc2", "avg", 200000.0, 0.002, 0.22), // Vref
+    ("inverter/hvdc_mmc", "--ctl examples/inverter/hvdc_mmc.c --tend 0.26 --trace 0.24 0.241", "Vdc2", "max", 200000.0, 0.005, 0.22), // Vref
+    ("inverter/hvdc_mmc", "--ctl examples/inverter/hvdc_mmc.c --tend 0.26 --trace 0.24 0.241", "ia1", "rms", 577.3478515505593, 0.02, 0.22), // P/(3*Vph)
+    ("inverter/hvdc_mmc", "--ctl examples/inverter/hvdc_mmc.c --tend 0.26 --trace 0.24 0.241", "ea1:ia1", "pf", -1.0, 0.01, 0.22), // -1
+    ("inverter/hvdc_mmc", "--ctl examples/inverter/hvdc_mmc.c --tend 0.26 --trace 0.24 0.241", "VcA11", "avg", 100000.0, 0.02, 0.22), // Vdc/2
 ];
 
 /// CSV 里两列：（t_s，name）

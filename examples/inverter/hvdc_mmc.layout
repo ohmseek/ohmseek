@@ -1,0 +1,243 @@
+# 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
+at VA1 4 21 -h
+at LA1 11 21 h
+wire as1 6,21 9,21
+wire a1 13,21 15,21 15,26 20,26
+wire a1 20,24 20,26 20,34
+at SA11H 27 3 v gated
+at SA11L 27 7 v gated
+at CA11 34 5 v
+wire p1 20,5 27,5
+wire ac11 27,1 34,1 34,3
+wire au1 27,9 34,9 34,7
+at SA21H 27 13 v gated
+at SA21L 27 17 v gated
+at CA21 34 15 v
+wire au1 20,15 27,15
+wire ac21 27,11 34,11 34,13
+wire av1 27,19 34,19 34,17
+at SA31H 27 39 v gated
+at SA31L 27 43 v gated
+at CA31 34 41 v
+wire ax1 20,41 27,41
+wire ac31 27,37 34,37 34,39
+wire al1 27,45 34,45 34,43
+at SA41H 27 49 v gated
+at SA41L 27 53 v gated
+at CA41 34 51 v
+wire al1 20,51 27,51
+wire ac41 27,47 34,47 34,49
+wire m1 27,55 34,55 34,53
+at LAu1 20 22 v
+at LAl1 20 36 v
+wire au1 27,9 20,9 20,15
+wire av1 27,19 20,19 20,20
+wire ax1 20,38 20,41
+wire al1 27,45 20,45 20,51
+wire p1 20,5 20,-2
+wire m1 34,55 34,58
+at VB1 4 29 -h
+at LB1 11 29 h
+wire bs1 6,29 9,29
+wire b1 13,29 42,29
+wire b1 42,24 42,29 42,34
+at SB11H 49 3 v gated
+at SB11L 49 7 v gated
+at CB11 56 5 v
+wire p1 42,5 49,5
+wire bc11 49,1 56,1 56,3
+wire bu1 49,9 56,9 56,7
+at SB21H 49 13 v gated
+at SB21L 49 17 v gated
+at CB21 56 15 v
+wire bu1 42,15 49,15
+wire bc21 49,11 56,11 56,13
+wire bv1 49,19 56,19 56,17
+at SB31H 49 39 v gated
+at SB31L 49 43 v gated
+at CB31 56 41 v
+wire bx1 42,41 49,41
+wire bc31 49,37 56,37 56,39
+wire bl1 49,45 56,45 56,43
+at SB41H 49 49 v gated
+at SB41L 49 53 v gated
+at CB41 56 51 v
+wire bl1 42,51 49,51
+wire bc41 49,47 56,47 56,49
+wire m1 49,55 56,55 56,53
+at LBu1 42 22 v
+at LBl1 42 36 v
+wire bu1 49,9 42,9 42,15
+wire bv1 49,19 42,19 42,20
+wire bx1 42,38 42,41
+wire bl1 49,45 42,45 42,51
+wire p1 42,5 42,-2
+wire m1 56,55 56,58
+at VC1 4 37 -h
+at LC1 11 37 h
+wire cs1 6,37 9,37
+wire c1 13,37 15,37 15,32 64,32
+wire c1 64,24 64,32 64,34
+at SC11H 71 3 v gated
+at SC11L 71 7 v gated
+at CC11 78 5 v
+wire p1 64,5 71,5
+wire cc11 71,1 78,1 78,3
+wire cu1 71,9 78,9 78,7
+at SC21H 71 13 v gated
+at SC21L 71 17 v gated
+at CC21 78 15 v
+wire cu1 64,15 71,15
+wire cc21 71,11 78,11 78,13
+wire cv1 71,19 78,19 78,17
+at SC31H 71 39 v gated
+at SC31L 71 43 v gated
+at CC31 78 41 v
+wire cx1 64,41 71,41
+wire cc31 71,37 78,37 78,39
+wire cl1 71,45 78,45 78,43
+at SC41H 71 49 v gated
+at SC41L 71 53 v gated
+at CC41 78 51 v
+wire cl1 64,51 71,51
+wire cc41 71,47 78,47 78,49
+wire m1 71,55 78,55 78,53
+at LCu1 64 22 v
+at LCl1 64 36 v
+wire cu1 71,9 64,9 64,15
+wire cv1 71,19 64,19 64,20
+wire cx1 64,38 64,41
+wire cl1 71,45 64,45 64,51
+wire p1 64,5 64,-2
+wire m1 78,55 78,58
+wire p1 20,-2 42,-2 64,-2 84,-2
+wire m1 34,58 56,58 78,58 84,58
+wire n1 2,21 0,21 0,29 0,37 0,42
+wire n1 2,29 0,29
+wire n1 2,37 0,37
+at RN1 0 44 v
+at VA2 182 21 h
+at LA2 175 21 -h
+wire as2 180,21 177,21
+wire a2 173,21 171,21 171,26 166,26
+wire a2 166,24 166,26 166,34
+at SA12H 159 3 v gated
+at SA12L 159 7 v gated
+at CA12 152 5 v
+wire p2 166,5 159,5
+wire ac12 159,1 152,1 152,3
+wire au2 159,9 152,9 152,7
+at SA22H 159 13 v gated
+at SA22L 159 17 v gated
+at CA22 152 15 v
+wire au2 166,15 159,15
+wire ac22 159,11 152,11 152,13
+wire av2 159,19 152,19 152,17
+at SA32H 159 39 v gated
+at SA32L 159 43 v gated
+at CA32 152 41 v
+wire ax2 166,41 159,41
+wire ac32 159,37 152,37 152,39
+wire al2 159,45 152,45 152,43
+at SA42H 159 49 v gated
+at SA42L 159 53 v gated
+at CA42 152 51 v
+wire al2 166,51 159,51
+wire ac42 159,47 152,47 152,49
+wire m2 159,55 152,55 152,53
+at LAu2 166 22 v
+at LAl2 166 36 v
+wire au2 159,9 166,9 166,15
+wire av2 159,19 166,19 166,20
+wire ax2 166,38 166,41
+wire al2 159,45 166,45 166,51
+wire p2 166,5 166,-2
+wire m2 152,55 152,58
+at VB2 182 29 h
+at LB2 175 29 -h
+wire bs2 180,29 177,29
+wire b2 173,29 144,29
+wire b2 144,24 144,29 144,34
+at SB12H 137 3 v gated
+at SB12L 137 7 v gated
+at CB12 130 5 v
+wire p2 144,5 137,5
+wire bc12 137,1 130,1 130,3
+wire bu2 137,9 130,9 130,7
+at SB22H 137 13 v gated
+at SB22L 137 17 v gated
+at CB22 130 15 v
+wire bu2 144,15 137,15
+wire bc22 137,11 130,11 130,13
+wire bv2 137,19 130,19 130,17
+at SB32H 137 39 v gated
+at SB32L 137 43 v gated
+at CB32 130 41 v
+wire bx2 144,41 137,41
+wire bc32 137,37 130,37 130,39
+wire bl2 137,45 130,45 130,43
+at SB42H 137 49 v gated
+at SB42L 137 53 v gated
+at CB42 130 51 v
+wire bl2 144,51 137,51
+wire bc42 137,47 130,47 130,49
+wire m2 137,55 130,55 130,53
+at LBu2 144 22 v
+at LBl2 144 36 v
+wire bu2 137,9 144,9 144,15
+wire bv2 137,19 144,19 144,20
+wire bx2 144,38 144,41
+wire bl2 137,45 144,45 144,51
+wire p2 144,5 144,-2
+wire m2 130,55 130,58
+at VC2 182 37 h
+at LC2 175 37 -h
+wire cs2 180,37 177,37
+wire c2 173,37 171,37 171,32 122,32
+wire c2 122,24 122,32 122,34
+at SC12H 115 3 v gated
+at SC12L 115 7 v gated
+at CC12 108 5 v
+wire p2 122,5 115,5
+wire cc12 115,1 108,1 108,3
+wire cu2 115,9 108,9 108,7
+at SC22H 115 13 v gated
+at SC22L 115 17 v gated
+at CC22 108 15 v
+wire cu2 122,15 115,15
+wire cc22 115,11 108,11 108,13
+wire cv2 115,19 108,19 108,17
+at SC32H 115 39 v gated
+at SC32L 115 43 v gated
+at CC32 108 41 v
+wire cx2 122,41 115,41
+wire cc32 115,37 108,37 108,39
+wire cl2 115,45 108,45 108,43
+at SC42H 115 49 v gated
+at SC42L 115 53 v gated
+at CC42 108 51 v
+wire cl2 122,51 115,51
+wire cc42 115,47 108,47 108,49
+wire m2 115,55 108,55 108,53
+at LCu2 122 22 v
+at LCl2 122 36 v
+wire cu2 115,9 122,9 122,15
+wire cv2 115,19 122,19 122,20
+wire cx2 122,38 122,41
+wire cl2 115,45 122,45 122,51
+wire p2 122,5 122,-2
+wire m2 108,55 108,58
+wire p2 166,-2 144,-2 122,-2 102,-2
+wire m2 152,58 130,58 108,58 102,58
+wire n2 184,21 186,21 186,29 186,37 186,42
+wire n2 184,29 186,29
+wire n2 184,37 186,37
+at RN2 186 44 v
+at RP 86 -2 h
+at LP 96 -2 h
+wire k1 88,-2 94,-2
+wire p2 98,-2 102,-2
+at RM 86 58 h
+at LM 96 58 h
+wire k2 88,58 94,58
+wire m2 98,58 102,58

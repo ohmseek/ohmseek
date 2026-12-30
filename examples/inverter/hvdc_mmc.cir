@@ -1,0 +1,213 @@
+* 模块化多电平（MMC）两端直流输电 ±100 kV / 100 MW：两站三相共 12 个桥臂、24 个半桥单元、48 只管子；0.1 s 起潮流从 +100 MW 反转到 -100 MW
+* Two-terminal HVDC link with modular multilevel converters (MMC), +/-100 kV / 100 MW: 12 arms, 24 half-bridge cells and 48 switches in two three-phase stations; from 0.1 s the power reverses from +100 MW to -100 MW
+*
+* 直流侧没有大电容，能量存在各单元的电容里。真实工程每臂有几百个单元，这里每臂只放 2 个 100 kV 的，波形台阶粗，控制方法相同。
+* 单元里用理想双向开关、不留死区，48 只管子跑得快很多。
+* There is no large dc capacitor: the energy sits in the cell capacitors. Real stations have hundreds of cells per arm; here there are only two of
+* 100 kV each, so the voltage steps are coarse, but the control is the same. hvdc_link.cir is the same link with two-level converters.
+* The cells use ideal bidirectional switches without dead time, which makes a circuit with 48 switches run much faster.
+*
+* 跑法 / run: ohmseek examples/inverter/hvdc_mmc.cir --ctl examples/inverter/hvdc_mmc.c --tend 0.26 --trace 0.24 0.241 --out hvdc_mmc.csv --html hvdc_mmc.html
+
+V  VA1  as1 n1 0 amp=81650 f=50 ph=0
+V  VB1  bs1 n1 0 amp=81650 f=50 ph=-120
+V  VC1  cs1 n1 0 amp=81650 f=50 ph=120
+L  LA1  as1 a1  40m
+L  LB1  bs1 b1  40m
+L  LC1  cs1 c1  40m
+R  RN1  n1 0   100k
+GATE GA11H ext
+GATE GA11L ext
+S  SA11H ac11 p1 gate=GA11H ron=0.1
+S  SA11L p1 au1 gate=GA11L ron=0.1
+C  CA11  ac11 au1 60u
+GATE GA21H ext
+GATE GA21L ext
+S  SA21H ac21 au1 gate=GA21H ron=0.1
+S  SA21L au1 av1 gate=GA21L ron=0.1
+C  CA21  ac21 av1 60u
+GATE GA31H ext
+GATE GA31L ext
+S  SA31H ac31 ax1 gate=GA31H ron=0.1
+S  SA31L ax1 al1 gate=GA31L ron=0.1
+C  CA31  ac31 al1 60u
+GATE GA41H ext
+GATE GA41L ext
+S  SA41H ac41 al1 gate=GA41H ron=0.1
+S  SA41L al1 m1 gate=GA41L ron=0.1
+C  CA41  ac41 m1 60u
+L  LAu1  av1 a1  50m
+L  LAl1  a1 ax1  50m
+GATE GB11H ext
+GATE GB11L ext
+S  SB11H bc11 p1 gate=GB11H ron=0.1
+S  SB11L p1 bu1 gate=GB11L ron=0.1
+C  CB11  bc11 bu1 60u
+GATE GB21H ext
+GATE GB21L ext
+S  SB21H bc21 bu1 gate=GB21H ron=0.1
+S  SB21L bu1 bv1 gate=GB21L ron=0.1
+C  CB21  bc21 bv1 60u
+GATE GB31H ext
+GATE GB31L ext
+S  SB31H bc31 bx1 gate=GB31H ron=0.1
+S  SB31L bx1 bl1 gate=GB31L ron=0.1
+C  CB31  bc31 bl1 60u
+GATE GB41H ext
+GATE GB41L ext
+S  SB41H bc41 bl1 gate=GB41H ron=0.1
+S  SB41L bl1 m1 gate=GB41L ron=0.1
+C  CB41  bc41 m1 60u
+L  LBu1  bv1 b1  50m
+L  LBl1  b1 bx1  50m
+GATE GC11H ext
+GATE GC11L ext
+S  SC11H cc11 p1 gate=GC11H ron=0.1
+S  SC11L p1 cu1 gate=GC11L ron=0.1
+C  CC11  cc11 cu1 60u
+GATE GC21H ext
+GATE GC21L ext
+S  SC21H cc21 cu1 gate=GC21H ron=0.1
+S  SC21L cu1 cv1 gate=GC21L ron=0.1
+C  CC21  cc21 cv1 60u
+GATE GC31H ext
+GATE GC31L ext
+S  SC31H cc31 cx1 gate=GC31H ron=0.1
+S  SC31L cx1 cl1 gate=GC31L ron=0.1
+C  CC31  cc31 cl1 60u
+GATE GC41H ext
+GATE GC41L ext
+S  SC41H cc41 cl1 gate=GC41H ron=0.1
+S  SC41L cl1 m1 gate=GC41L ron=0.1
+C  CC41  cc41 m1 60u
+L  LCu1  cv1 c1  50m
+L  LCl1  c1 cx1  50m
+V  VA2  as2 n2 0 amp=81650 f=50 ph=0
+V  VB2  bs2 n2 0 amp=81650 f=50 ph=-120
+V  VC2  cs2 n2 0 amp=81650 f=50 ph=120
+L  LA2  as2 a2  40m
+L  LB2  bs2 b2  40m
+L  LC2  cs2 c2  40m
+R  RN2  n2 0   100k
+GATE GA12H ext
+GATE GA12L ext
+S  SA12H ac12 p2 gate=GA12H ron=0.1
+S  SA12L p2 au2 gate=GA12L ron=0.1
+C  CA12  ac12 au2 60u
+GATE GA22H ext
+GATE GA22L ext
+S  SA22H ac22 au2 gate=GA22H ron=0.1
+S  SA22L au2 av2 gate=GA22L ron=0.1
+C  CA22  ac22 av2 60u
+GATE GA32H ext
+GATE GA32L ext
+S  SA32H ac32 ax2 gate=GA32H ron=0.1
+S  SA32L ax2 al2 gate=GA32L ron=0.1
+C  CA32  ac32 al2 60u
+GATE GA42H ext
+GATE GA42L ext
+S  SA42H ac42 al2 gate=GA42H ron=0.1
+S  SA42L al2 m2 gate=GA42L ron=0.1
+C  CA42  ac42 m2 60u
+L  LAu2  av2 a2  50m
+L  LAl2  a2 ax2  50m
+GATE GB12H ext
+GATE GB12L ext
+S  SB12H bc12 p2 gate=GB12H ron=0.1
+S  SB12L p2 bu2 gate=GB12L ron=0.1
+C  CB12  bc12 bu2 60u
+GATE GB22H ext
+GATE GB22L ext
+S  SB22H bc22 bu2 gate=GB22H ron=0.1
+S  SB22L bu2 bv2 gate=GB22L ron=0.1
+C  CB22  bc22 bv2 60u
+GATE GB32H ext
+GATE GB32L ext
+S  SB32H bc32 bx2 gate=GB32H ron=0.1
+S  SB32L bx2 bl2 gate=GB32L ron=0.1
+C  CB32  bc32 bl2 60u
+GATE GB42H ext
+GATE GB42L ext
+S  SB42H bc42 bl2 gate=GB42H ron=0.1
+S  SB42L bl2 m2 gate=GB42L ron=0.1
+C  CB42  bc42 m2 60u
+L  LBu2  bv2 b2  50m
+L  LBl2  b2 bx2  50m
+GATE GC12H ext
+GATE GC12L ext
+S  SC12H cc12 p2 gate=GC12H ron=0.1
+S  SC12L p2 cu2 gate=GC12L ron=0.1
+C  CC12  cc12 cu2 60u
+GATE GC22H ext
+GATE GC22L ext
+S  SC22H cc22 cu2 gate=GC22H ron=0.1
+S  SC22L cu2 cv2 gate=GC22L ron=0.1
+C  CC22  cc22 cv2 60u
+GATE GC32H ext
+GATE GC32L ext
+S  SC32H cc32 cx2 gate=GC32H ron=0.1
+S  SC32L cx2 cl2 gate=GC32L ron=0.1
+C  CC32  cc32 cl2 60u
+GATE GC42H ext
+GATE GC42L ext
+S  SC42H cc42 cl2 gate=GC42H ron=0.1
+S  SC42L cl2 m2 gate=GC42L ron=0.1
+C  CC42  cc42 m2 60u
+L  LCu2  cv2 c2  50m
+L  LCl2  c2 cx2  50m
+* 直流电缆，正负极各一根 / dc cable, one conductor per pole
+R  RP   p1 k1  1
+L  LP   k1 p2  5m
+R  RM   m1 k2  1
+L  LM   k2 m2  5m
+.probe ea1 = v(as1,n1)
+.probe eb1 = v(bs1,n1)
+.probe ia1 = i(LA1)
+.probe ib1 = i(LB1)
+.probe VcA11 = v(ac11,au1)
+.probe VcA21 = v(ac21,av1)
+.probe VcA31 = v(ac31,al1)
+.probe VcA41 = v(ac41,m1)
+.probe iua1 = i(LAu1)
+.probe ila1 = i(LAl1)
+.probe VcB11 = v(bc11,bu1)
+.probe VcB21 = v(bc21,bv1)
+.probe VcB31 = v(bc31,bl1)
+.probe VcB41 = v(bc41,m1)
+.probe iub1 = i(LBu1)
+.probe ilb1 = i(LBl1)
+.probe VcC11 = v(cc11,cu1)
+.probe VcC21 = v(cc21,cv1)
+.probe VcC31 = v(cc31,cl1)
+.probe VcC41 = v(cc41,m1)
+.probe iuc1 = i(LCu1)
+.probe ilc1 = i(LCl1)
+.probe ea2 = v(as2,n2)
+.probe eb2 = v(bs2,n2)
+.probe ia2 = i(LA2)
+.probe ib2 = i(LB2)
+.probe VcA12 = v(ac12,au2)
+.probe VcA22 = v(ac22,av2)
+.probe VcA32 = v(ac32,al2)
+.probe VcA42 = v(ac42,m2)
+.probe iua2 = i(LAu2)
+.probe ila2 = i(LAl2)
+.probe VcB12 = v(bc12,bu2)
+.probe VcB22 = v(bc22,bv2)
+.probe VcB32 = v(bc32,bl2)
+.probe VcB42 = v(bc42,m2)
+.probe iub2 = i(LBu2)
+.probe ilb2 = i(LBl2)
+.probe VcC12 = v(cc12,cu2)
+.probe VcC22 = v(cc22,cv2)
+.probe VcC32 = v(cc32,cl2)
+.probe VcC42 = v(cc42,m2)
+.probe iuc2 = i(LCu2)
+.probe ilc2 = i(LCl2)
+.probe Idc = i(LP)
+.period 2m
+.ic v(p1)=100k v(m1)=-100k v(a1)=0 v(au1)=0 v(av1)=0 v(ax1)=0 v(al1)=-100k v(ac11)=100k v(ac21)=100k v(ac31)=0 v(ac41)=0 v(b1)=0
+.ic v(bu1)=0 v(bv1)=0 v(bx1)=0 v(bl1)=-100k v(bc11)=100k v(bc21)=100k v(bc31)=0 v(bc41)=0 v(c1)=0 v(cu1)=0 v(cv1)=0 v(cx1)=0
+.ic v(cl1)=-100k v(cc11)=100k v(cc21)=100k v(cc31)=0 v(cc41)=0 v(p2)=100k v(m2)=-100k v(a2)=0 v(au2)=0 v(av2)=0 v(ax2)=0 v(al2)=-100k
+.ic v(ac12)=100k v(ac22)=100k v(ac32)=0 v(ac42)=0 v(b2)=0 v(bu2)=0 v(bv2)=0 v(bx2)=0 v(bl2)=-100k v(bc12)=100k v(bc22)=100k v(bc32)=0
+.ic v(bc42)=0 v(c2)=0 v(cu2)=0 v(cv2)=0 v(cx2)=0 v(cl2)=-100k v(cc12)=100k v(cc22)=100k v(cc32)=0 v(cc42)=0
