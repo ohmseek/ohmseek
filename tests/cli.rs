@@ -77,7 +77,12 @@ impl Env {
         let mut exe = PathBuf::from(env!("CARGO_BIN_EXE_ohmseek"));
         if package {
             let to = dir.join(exe.file_name().unwrap());
-            std::fs::copy(&exe, &to).unwrap();
+            if cfg!(unix) {
+                // 在本进程里写，别的测试同时起子进程会把写句柄带过去，随后运行报 Text file busy
+                assert!(Command::new("cp").arg(&exe).arg(&to).status().unwrap().success());
+            } else {
+                std::fs::copy(&exe, &to).unwrap();
+            }
             std::fs::write(dir.join("MANIFEST.sha256"), "").unwrap();
             exe = to;
         }
