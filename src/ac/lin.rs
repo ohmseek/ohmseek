@@ -86,7 +86,7 @@ impl LinModel {
         let snap = sys.snap();
         let nd = sys.nd();
         if sys.nz() != nd {
-            return Err(tr!("内部：开环 PWM 不该有控制器状态", "internal error: open-loop PWM should have no controller state"));
+            return Err(crate::cli::report::suspect(tr!("内部：开环 PWM 不该有控制器状态", "internal error: open-loop PWM should have no controller state")));
         }
         let z0 = sys.z();
         let zmax = z0.iter().fold(0.0f64, |a, v| a.max(v.abs())).max(1e-9);

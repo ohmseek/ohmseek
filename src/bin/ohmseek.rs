@@ -21,15 +21,11 @@ use ohmseek::cctl::CtlLib;
 use ohmseek::circuit::{parse_num, Circuit};
 use ohmseek::pwm::PwmCtl;
 use ohmseek::sim::Sim;
-use ohmseek::{lang, tr, trace};
+use ohmseek::{tr, trace};
 use std::time::Instant;
 
 fn main() {
-    ohmseek::cores::allow_big_cores();
-    if let Err(e) = lang::init(std::env::args().skip(1)).and_then(run) {
-        eprintln!("{}", tr!("[ohmseek] 错误：{e}", "[ohmseek] error: {e}"));
-        std::process::exit(2);
-    }
+    ohmseek::cli::main("ohmseek", run);
 }
 
 fn arg(args: &[String], k: &str) -> Option<String> {
@@ -106,7 +102,7 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> R
 
 /// 命令行主体（args 不含程序名）；Err = 退出码 2
 fn run(args: Vec<String>) -> Result<(), String> {
-    let path = args.first().ok_or_else(|| tr!("用法：ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"信号 信号\"] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]\n      ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1 [--keep \"信号 信号\"]] [--cc 编译器] [--out x.csv] [--html x.html]\nOhmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布", "usage: ohmseek <netlist> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"signal signal\"] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang en|zh]\n       ohmseek <netlist> --ctl control.c --tend T [--trace T0 T1 [--keep \"signal signal\"]] [--cc compiler] [--out x.csv] [--html x.html]\nOhmseek is free software under AGPL-3.0-only; copyright holder: see README"))?;
+    let path = args.first().ok_or_else(|| tr!("用法：ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"信号 信号\"] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]\n      ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1 [--keep \"信号 信号\"]] [--cc 编译器] [--out x.csv] [--html x.html]\n      ohmseek report   把问题发给开发者（先给您看内容，按回车才发）\n      ohmseek update   更新到最新版\nOhmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布", "usage: ohmseek <netlist> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"signal signal\"] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang en|zh]\n       ohmseek <netlist> --ctl control.c --tend T [--trace T0 T1 [--keep \"signal signal\"]] [--cc compiler] [--out x.csv] [--html x.html]\n       ohmseek report   send a problem to the developers (shows the content first)\n       ohmseek update   update to the latest version\nOhmseek is free software under AGPL-3.0-only; copyright holder: see README"))?;
     let text = std::fs::read_to_string(path).map_err(|e| tr!("读 {path}：{e}", "cannot read {path}: {e}"))?;
     let num = |k: &str, d: f64| -> Result<f64, String> { arg(&args, k).map(|s| parse_num(&s)).transpose().map(|v| v.unwrap_or(d)) };
     let t_build = Instant::now();
@@ -140,10 +136,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
         let (it, res, fl) = (r.iters, r.residual, r.floor_ratio);
         if !r.converged {
             let why = if r.stalled { ohmseek::lang::pick("残差停滞在残差底以上", "residual stalled above the noise floor") } else { ohmseek::lang::pick("迭代次数用完", "iteration limit reached") };
-            pss_fail = Some(tr!(
+            let e = tr!(
                 "稳态打靶 {it} 次没收敛（{why}）：残差 {res:e}（要求 < {tol:e}；是刻度量化 / 舍入残差底的 {fl:.3e} 倍）；\
                  CSV / meta 照写（converged=false），波形不是稳态", "steady-state shooting did not converge in {it} iterations ({why}): residual {res:e} (required < {tol:e}; {fl:.3e} times the time-tick / rounding noise floor); CSV and meta were still written (converged=false), but the waveforms are not a steady state"
-            ));
+            );
+            // 自己把迭代次数调小的不算软件的问题
+            pss_fail = Some(if maxit < 30.0 { e } else { ohmseek::cli::report::suspect(e) });
         } else if r.floor_limited {
             eprintln!("{}", tr!("[ohmseek] 提示：稳态打靶残差 {res:e} 达不到 --tol {tol:e}，但已停在刻度量化 / 舍入的残差底以内（{fl:.3e} 倍），按收敛处理", "[ohmseek] note: the shooting residual {res:e} does not reach --tol {tol:e}, but it is within the time-tick / rounding noise floor ({fl:.3e} times), so it is accepted as converged"));
         }

@@ -536,11 +536,11 @@ impl<'c> Sys<'c> {
                 j.add(i, i, -1.0);
             }
             let rhs = DMat { r: nz, c: 1, a: r.iter().map(|v| -v).collect() };
-            let d = solve(&j, &rhs).ok_or_else(|| tr!("稳态打靶：雅可比 − I 奇异", "steady-state shooting: (Jacobian - I) is singular"))?;
+            let d = solve(&j, &rhs).ok_or_else(|| crate::cli::report::suspect(tr!("稳态打靶：雅可比 − I 奇异", "steady-state shooting: (Jacobian - I) is singular")))?;
             let zn: Vec<f64> = z0.iter().zip(&d.a).map(|(a, b)| a + b).collect();
             self.set_z(&zn)?;
         }
-        Err(tr!("稳态打靶 30 次没收敛", "steady-state shooting did not converge in 30 iterations"))
+        Err(crate::cli::report::suspect(tr!("稳态打靶 30 次没收敛", "steady-state shooting did not converge in 30 iterations")))
     }
 
     /// m 个基本周期的窗口稳态：准牛顿 z ← z − (jw − I)⁻¹(F(z) − z)，jw 是窗口映射雅可比的近似（J_T^m）。
@@ -598,12 +598,12 @@ impl<'c> Sys<'c> {
                 }
             }
             let rhs = DMat { r: nz, c: 1, a: r.iter().map(|v| -v).collect() };
-            let d = solve(&jm1, &rhs).ok_or_else(|| tr!("窗口稳态：雅可比 − I 奇异", "window steady state: (Jacobian - I) is singular"))?;
+            let d = solve(&jm1, &rhs).ok_or_else(|| crate::cli::report::suspect(tr!("窗口稳态：雅可比 − I 奇异", "window steady state: (Jacobian - I) is singular")))?;
             let zn: Vec<f64> = z0.iter().zip(&d.a).map(|(a, b)| a + b).collect();
             self.restore(&base);
             self.set_z(&zn)?;
         }
         let h: Vec<String> = hist.iter().map(|v| format!("{v:.1e}")).collect();
-        Err(tr!("窗口稳态 {max_it} 次没收敛（残差 {res:e}；各次 {}）", "window steady state did not converge in {max_it} iterations (residual {res:e}; history {})", h.join(" ")))
+        Err(crate::cli::report::suspect(tr!("窗口稳态 {max_it} 次没收敛（残差 {res:e}；各次 {}）", "window steady state did not converge in {max_it} iterations (residual {res:e}; history {})", h.join(" "))))
     }
 }

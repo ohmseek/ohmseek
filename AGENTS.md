@@ -296,6 +296,19 @@ with ThreadPoolExecutor(8) as pool:
 
 Low-priority background processes are fine: on CPUs with performance and efficiency cores, the programs ask Windows not to keep them on the slow cores.
 
+## When Ohmseek itself fails, and updates
+
+- If stderr says `Looks like a bug in Ohmseek?`, the solver gave up or the program crashed. First check the netlist: a missing capacitor, a node with nothing connected or a diode loop can cause the same message. If the netlist looks right, tell the user and offer to report it. Errors in the netlist or the C code are yours to fix, not to report.
+- **Ask the user before sending anything.** `ohmseek report` run by a program only prints what would be sent. After the user agrees, run `ohmseek report --yes`. Add `--with-files` only if the user also agrees to send the netlist and C code, and `--contact` only with an address the user gave you for this. For a wrong result without an error message, use `ohmseek report --yes --say "what is wrong" --attach my.cir`. Give the user the number it prints, such as `R-0128`.
+- If a line on stderr says a new version is available, tell the user. Run `ohmseek update` only after they agree. It replaces the programs and unchanged examples in this folder and keeps files the user edited; `ohmseek update --rollback` undoes it. Results may change between versions, so do not update in the middle of a comparison.
+- These lines start with `[ohmseek]` and go to stderr. They are not part of the result.
+
+## Memory and disk
+
+- Waveforms are written to the CSV while the simulation runs, so a long recording needs disk space, not memory. A circuit with dozens of switches can write over 1 GB per millisecond: record a short window with `--trace` or `--from`, or fewer columns with `--keep`.
+- Above 500 MB of CSV no web page is made: the command reports an error, but the CSV is complete.
+- If memory or disk space is about to run out, the simulation stops with an error and exit code 2; the rows computed so far stay in the CSV. `OHMSEEK_MAX_MEM=4000` sets a limit in MB for one process. Set it when running many simulations at once.
+
 ## Limits to tell the user about
 
 - Switches are ideal apart from resistance, forward voltage and a fixed Coss. There is no nonlinear Coss, reverse recovery or core loss, and switching loss is not calculated. Saturation is available for inductors (`sat=`), without hysteresis. Conduction loss can be computed from the waveforms; do not present it as total efficiency.

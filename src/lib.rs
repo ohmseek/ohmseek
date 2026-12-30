@@ -11,6 +11,7 @@ pub mod lang;
 pub mod ac;
 pub mod cctl;
 pub mod circuit;
+pub mod cli;
 pub mod cores;
 pub mod ctl;
 pub mod dmat;

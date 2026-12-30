@@ -22,7 +22,7 @@ use ohmseek::circuit::{parse_num, Circuit};
 use ohmseek::ctl::{run_traced, Clock, Controller};
 use ohmseek::html::Source;
 use ohmseek::sim::{from_ticks, to_ticks, Sim};
-use ohmseek::{lang, tr};
+use ohmseek::tr;
 use std::fmt::Write as _;
 use std::time::Instant;
 
@@ -169,8 +169,7 @@ fn check_ctl_beside(net: &str) -> Result<(), String> {
     ))
 }
 
-fn run() -> Result<(), String> {
-    let args = lang::init(std::env::args().skip(1))?;
+fn run(args: Vec<String>) -> Result<(), String> {
     let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1).cloned());
     let path = args.first().filter(|a| !a.starts_with("--")).cloned();
     let net = match &path {
@@ -226,11 +225,7 @@ fn run() -> Result<(), String> {
 }
 
 fn main() {
-    ohmseek::cores::allow_big_cores();
-    if let Err(e) = run() {
-        eprintln!("{}", tr!("[totem_pfc] 错误：{e}", "[totem_pfc] error: {e}"));
-        std::process::exit(2);
-    }
+    ohmseek::cli::main("totem_pfc", run);
 }
 
 #[cfg(test)]

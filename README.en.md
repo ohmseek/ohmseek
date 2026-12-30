@@ -90,11 +90,23 @@ ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc
 
 **C compiler**: the full archive bundles w64devkit (gcc), unpacked on first use to `%PUBLIC%\w64devkit-2.11` (about 750 MB, once; the path is ASCII-only because the compiler fails to link from a non-ASCII path). The lite archive has no compiler; install gcc yourself. Search order: `--cc path`, then the `OHMSEEK_CC` environment variable, then the bundled w64devkit, then `gcc` / `cc` on PATH. On Linux and macOS the system `cc` builds a .so (tested automatically on Linux, not yet on macOS).
 
-Options: `ohmseek <netlist> --ctl file.c --tend T [--trace T0 T1] [--cc compiler] [--out file.csv] [--html file.html]`; `totem_pfc` takes the same ones, plus `--ctl builtin`. `--trace T0 T1` also records every switching event in that window (gates, inductor current and so on); on the page the C variables line up with the real sampling instants. `--keep "iL Vo"` records only the named signals (written as in the CSV header) in the event-by-event waveforms, with or without `--ctl`; the results do not change and long runs give much smaller files.
+Options: `ohmseek <netlist> --ctl file.c --tend T [--trace T0 T1] [--cc compiler] [--out file.csv] [--html file.html]`; `totem_pfc` takes the same ones, plus `--ctl builtin`. `--trace T0 T1` also records every switching event in that window (gates, inductor current and so on); on the page the C variables line up with the real sampling instants. `--keep "iL Vo"` records only the named signals (written as in the CSV header) in the event-by-event waveforms, with or without `--ctl`; the results do not change and long runs give much smaller files. Waveforms go to the CSV file while the simulation runs, not into memory; above 500 MB of CSV no page is made. If memory or disk space is about to run out, the simulation stops with an error and the waveforms computed so far stay in the CSV. To limit the memory Ohmseek may use, set the environment variable `OHMSEEK_MAX_MEM` (in MB).
 
 **Speed**: the totem-pole PFC example simulates 0.4 s (20 line cycles, 26,000 switching cycles) in about 1.0 to 1.7 s on an i7-12700H laptop, single-threaded; each run also spends about 0.5 s compiling the C control code.
 
 The full netlist syntax and the CSV format are described in [AGENTS.md](AGENTS.md).
+
+## Problems and updates
+
+```
+.\ohmseek report      send the last error to the developers; no account needed
+.\ohmseek update      update to the latest version
+```
+
+- `report` first shows what would be sent, and sends it only after you press Enter. The netlist and C code are not attached unless you say so. Leave an email address if you want to hear back. If a result looks wrong but there was no error, use `.\ohmseek report --say "what is wrong" --attach my.cir`. With `--text` it prints a text for you to send yourself, without using the network.
+- `update` downloads only the programs and examples, about 2 MB, not the compiler. Examples you changed and your own netlists are left alone. The old files are kept, and `.\ohmseek update --rollback` restores them.
+- The Windows package looks for a new version once a day. It only tells you about it, and does not send your circuits or code. Turn it off with `.\ohmseek update --off`. Versions up to 0.4.3 do not have this feature, so download the new version by hand once.
+- [docs/privacy.md](docs/privacy.md) lists what is sent and what is not.
 
 ## Current limits
 

@@ -16,11 +16,7 @@ use std::path::Path;
 use std::time::Instant;
 
 fn main() {
-    ohmseek::cores::allow_big_cores();
-    if let Err(e) = run() {
-        eprintln!("{}", tr!("[ohmseek_ac] 错误：{e}", "[ohmseek_ac] error: {e}"));
-        std::process::exit(2);
-    }
+    ohmseek::cli::main("ohmseek_ac", run);
 }
 
 fn usage() -> &'static str {
@@ -198,8 +194,7 @@ fn design_cmd(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-fn run() -> Result<(), String> {
-    let all: Vec<String> = lang::init(std::env::args().skip(1))?;
+fn run(all: Vec<String>) -> Result<(), String> {
     let cmd = all.first().ok_or(usage())?.clone();
     let args = parse_args(&all[1..])?;
     match cmd.as_str() {

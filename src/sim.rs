@@ -1103,7 +1103,7 @@ impl<'c> Sim<'c> {
                 }
             }
         }
-        Err(tr!("t={:.9e}：二极管（或受控源的限幅）状态来回翻转，找不到自洽的开关组合", "t={:.9e}: diode states (or source limits) keep toggling; no consistent switch state was found", self.s.t))
+        Err(crate::cli::report::suspect(tr!("t={:.9e}：二极管（或受控源的限幅）状态来回翻转，找不到自洽的开关组合", "t={:.9e}: diode states (or source limits) keep toggling; no consistent switch state was found", self.s.t)))
     }
 
     /// watch 量的「算 0」阈值：绝对 ZTOL，或各项乘积绝对值之和的 1e-9（结构上为 0 的量
@@ -1462,8 +1462,8 @@ impl<'c> Sim<'c> {
             if self.s.tk - last_ev <= 4 {
                 same_t_events += 1;
                 if same_t_events > 64 {
-                    return Err(tr!("t={:.12e}：同一时刻事件过多（芝诺），模型可能缺电容或二极管反复翻转；最后一个：{g:?}，开关 {}", "t={:.12e}: too many events at the same instant (Zeno behaviour); the model may lack a capacitor or a diode keeps toggling; last event: {g:?}, switches {}",
-                        self.s.t, self.c.describe_bits(self.s.bits)));
+                    return Err(crate::cli::report::suspect(tr!("t={:.12e}：同一时刻事件过多（芝诺），模型可能缺电容或二极管反复翻转；最后一个：{g:?}，开关 {}", "t={:.12e}: too many events at the same instant (Zeno behaviour); the model may lack a capacitor or a diode keeps toggling; last event: {g:?}, switches {}",
+                        self.s.t, self.c.describe_bits(self.s.bits))));
                 }
             } else {
                 same_t_events = 0;
@@ -1603,7 +1603,7 @@ impl<'c> Sim<'c> {
                 jm.add(i, i, -1.0);
             }
             let rhs = DMat { r: nd, c: 1, a: r.iter().map(|v| -v).collect() };
-            let dlt = solve(&jm, &rhs).ok_or_else(|| tr!("稳态牛顿：雅可比奇异", "steady-state Newton: the Jacobian is singular"))?;
+            let dlt = solve(&jm, &rhs).ok_or_else(|| crate::cli::report::suspect(tr!("稳态牛顿：雅可比奇异", "steady-state Newton: the Jacobian is singular")))?;
             self.s = base;
             for j in 0..nd {
                 self.s.x[j] += dlt.a[j];
