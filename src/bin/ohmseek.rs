@@ -51,6 +51,11 @@ fn notes(c: &Circuit) {
     }
 }
 
+/// 仿真中途停下时，说清楚波形存到了哪、只有一部分
+fn partial(e: String, out: &str) -> String {
+    tr!("{e}\n  停下之前算好的波形存在 {out}（不完整）", "{e}\n  the waveforms computed before that are in {out} (incomplete)")
+}
+
 /// C 控制代码闭环
 fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> Result<(), String> {
     if args.iter().any(|a| a == "--pss" || a == "--from") {
@@ -70,20 +75,27 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> R
     let mut ctl = PwmCtl::new(&lib, c)?;
     notes(c);
     let t0 = Instant::now();
-    let rows = ohmseek::ctl::run_traced(&mut sim, &mut ctl, tend, win)?;
+    ctl.csv_to(&out)?;
+    let (tp, tmp) = trace::trace_paths(&out);
+    let sink = win.map(|w| trace::Sink::create(c, sim.keep.as_ref(), &tp).map(|s| (w, s))).transpose()?;
+    let r = ohmseek::ctl::run_traced(&mut sim, &mut ctl, tend, sink);
+    let saved = ctl.csv_end();
+    let rows = r.map_err(|e| partial(e, &out))?;
+    saved?;
     let wall = t0.elapsed().as_secs_f64();
     let save = |p: &str, s: &str| std::fs::write(p, s).map_err(|e| tr!("写 {p}：{e}", "cannot write {p}: {e}"));
-    save(&out, &ctl.csv)?;
     let extra = format!("\"control\":{},\"wall_s\":{{\"sim\":{wall:.6}}}", trace::jstr(&ctl_name));
     let meta = trace::meta_json(c, &sim, path, ctl.steps, &extra);
     save(&(out.trim_end_matches(".csv").to_string() + ".meta.json"), &meta)?;
-    let traced = rows.map(|r| trace::write_files(c, &sim, &r, &out, path, &extra)).transpose()?;
+    if let Some(n) = rows {
+        save(&tmp, &trace::meta_json(c, &sim, path, n, &extra))?;
+    }
     if let Some(h) = arg(args, "--html") {
-        let samples = win.map_or(String::new(), |(a, b)| trace::samples_in(&ctl.csv, a, b));
-        let detail = traced.map(|(p, _)| std::fs::read_to_string(&p).map_err(|e| tr!("读 {p}：{e}", "cannot read {p}: {e}"))).transpose()?;
+        let samples = win.map_or(Ok(String::new()), |(a, b)| trace::samples_from(&out, a, b))?;
+        let csv = trace::read_for_page(if win.is_some() { &tp } else { &out })?;
         let vars = lib.var_units();
         let src = ohmseek::html::Source { name: &ctl_name, text: &ctl_text, control: true, samples: &samples, vars: &vars };
-        page(&h, c, path, net, detail.as_deref().unwrap_or(&ctl.csv), Some(src))?;
+        page(&h, c, path, net, &csv, Some(src))?;
     }
     eprintln!("{meta}");
     for w in sim.warnings() {
@@ -115,6 +127,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let t0 = Instant::now();
     let mut pss_info = String::from("null");
     let mut pss_fail = None;
+    let done;
     if args.iter().any(|a| a == "--pss") {
         let p = period.ok_or_else(|| tr!("--pss 要 .period 或门极", "--pss needs .period or a gate"))?;
         let warm = num("--warm", 20.0)? as usize;
@@ -143,9 +156,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
             hist.join(",")
         );
         let k = num("--record", 1.0)?;
-        sim.rec = Some(vec![]);
         let t1 = sim.s.t + k * p;
-        sim.run_until(t1)?;
+        sim.record_to(trace::Sink::create(&c, sim.keep.as_ref(), &out)?);
+        done = sim.run_until(t1);
     } else {
         let tend = num("--tend", period.map_or(1e-3, |p| 10.0 * p))?;
         let from = num("--from", 0.0)?;
@@ -153,14 +166,15 @@ fn run(args: Vec<String>) -> Result<(), String> {
         if from > 0.0 {
             sim.run_until(from)?;
         }
-        sim.rec = Some(vec![]);
-        sim.run_until(tend)?;
+        sim.record_to(trace::Sink::create(&c, sim.keep.as_ref(), &out)?);
+        done = sim.run_until(tend);
     }
     let wall = t0.elapsed().as_secs_f64();
-    let rows = sim.rec.take().unwrap();
-    trace::write_csv(&c, &rows, sim.keep.as_ref(), &out)?;
+    let rows = sim.record_end();
+    done.map_err(|e| partial(e, &out))?;
+    let rows = rows?.unwrap_or(0);
     if let Some(h) = arg(&args, "--html") {
-        let csv = std::fs::read_to_string(&out).map_err(|e| tr!("读 {out}：{e}", "cannot read {out}: {e}"))?;
+        let csv = trace::read_for_page(&out)?;
         page(&h, &c, path, &text, &csv, None)?;
     }
     let extra = format!(
@@ -168,7 +182,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         (t0 - t_build).as_secs_f64(),
         wall
     );
-    let meta = trace::meta_json(&c, &sim, path, rows.len(), &extra);
+    let meta = trace::meta_json(&c, &sim, path, rows, &extra);
     let mpath = out.trim_end_matches(".csv").to_string() + ".meta.json";
     std::fs::write(&mpath, &meta).map_err(|e| tr!("写 {mpath}：{e}", "cannot write {mpath}: {e}"))?;
     eprintln!("{meta}");

@@ -146,12 +146,45 @@ pub fn samples_in(csv: &str, a: f64, b: f64) -> String {
     csv.lines().take(1).chain(rows[i0..].iter().copied().take_while(|l| t(l) <= b)).flat_map(|l| [l, "\n"]).collect()
 }
 
-/// 写 `<out 去掉 .csv>.trace.csv` 和 `.trace.meta.json`（`extra` 同 [`meta_json`]）。返回两个路径。
-pub fn write_files(c: &Circuit, sim: &Sim, rows: &[Row], out: &str, netlist: &str, extra: &str) -> Result<(String, String), String> {
+/// 每控制周期一行的 CSV 文件，逐行挑出 [`samples_in`] 要的那些，不整份读进内存
+pub fn samples_from(path: &str, a: f64, b: f64) -> Result<String, String> {
+    use std::io::BufRead;
+    let err = |e: std::io::Error| tr!("读 {path}：{e}", "cannot read {path}: {e}");
+    let mut lines = std::io::BufReader::new(std::fs::File::open(path).map_err(err)?).lines();
+    let mut out = lines.next().transpose().map_err(err)?.unwrap_or_default() + "\n";
+    let mut prev = None;
+    for l in lines {
+        let l = l.map_err(err)?;
+        let t = l.split(',').next().and_then(|t| t.parse::<f64>().ok()).unwrap_or(f64::NAN);
+        if t <= a {
+            prev = Some(l);
+            continue;
+        }
+        if t > b {
+            break;
+        }
+        for s in prev.take().into_iter().chain([l]) {
+            out += &s;
+            out.push('\n');
+        }
+    }
+    if let Some(s) = prev {
+        out += &s;
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// 逐事件波形的两个文件名：`<out 去掉 .csv>.trace.csv` 和 `.trace.meta.json`
+pub fn trace_paths(out: &str) -> (String, String) {
     let stem = out.strip_suffix(".csv").unwrap_or(out);
-    let p = format!("{stem}.trace.csv");
+    (format!("{stem}.trace.csv"), format!("{stem}.trace.meta.json"))
+}
+
+/// 写内存里的行和 meta（`extra` 同 [`meta_json`]）。返回两个路径。
+pub fn write_files(c: &Circuit, sim: &Sim, rows: &[Row], out: &str, netlist: &str, extra: &str) -> Result<(String, String), String> {
+    let (p, mp) = trace_paths(out);
     write_csv(c, rows, sim.keep.as_ref(), &p)?;
-    let mp = format!("{stem}.trace.meta.json");
     std::fs::write(&mp, meta_json(c, sim, netlist, rows.len(), extra)).map_err(|e| tr!("{mp}：{e}", "{mp}: {e}"))?;
     Ok((p, mp))
 }
@@ -160,32 +193,82 @@ pub fn jstr(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// 写 CSV。`keep`：记录时用的列（和 `Sim::keep` 一致），None = 全部。`exact`：时间列用最短往返表示（同一时刻的多行要能逐位比较）；数值列 9 位有效数字。
-pub fn write_csv(c: &Circuit, rows: &[Row], keep: Option<&Keep>, path: &str) -> Result<(), String> {
-    let k = keep.cloned().unwrap_or_else(|| Keep::all(c));
-    let mut f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))?);
-    let mut hdr = vec!["t_s".to_string(), "kind".into(), "ev".into()];
-    hdr.extend(k.gates.iter().map(|&i| format!("g({})", c.gates[i].name)));
-    hdr.extend(k.switches.iter().map(|&i| format!("s({})", c.switches[i].name)));
-    hdr.extend(k.probes.iter().map(|&i| c.probes[i].name.clone()));
-    writeln!(f, "{}", hdr.join(",")).map_err(|e| e.to_string())?;
-    let mut line = String::with_capacity(64 + 16 * k.probes.len());
-    for r in rows {
-        line.clear();
-        line += &format!("{},{},{}", r.t, r.kind, r.ev);
-        for i in &k.gates {
-            line += if r.gates >> i & 1 == 1 { ",1" } else { ",0" };
-        }
-        for i in &k.switches {
-            line += if r.bits >> i & 1 == 1 { ",1" } else { ",0" };
-        }
-        for &v in &r.vals {
-            line.push(',');
-            push_sci(&mut line, v);
-        }
-        writeln!(f, "{line}").map_err(|e| e.to_string())?;
+/// 边算边写的波形表：交给 [`Sim::record_to`]，仿真每攒几千行就写盘，长波形不堆在内存里
+pub struct Sink {
+    f: std::io::BufWriter<std::fs::File>,
+    path: String,
+    keep: Keep,
+    line: String,
+    /// 写了多少行
+    pub rows: usize,
+}
+
+impl Sink {
+    /// 建文件、写表头。`keep` 要和 `Sim::keep` 一致，None = 全部。
+    /// 时间列用最短往返表示（同一时刻的多行要能逐位比较）；数值列 9 位有效数字
+    pub fn create(c: &Circuit, keep: Option<&Keep>, path: &str) -> Result<Sink, String> {
+        let keep = keep.cloned().unwrap_or_else(|| Keep::all(c));
+        let f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))?);
+        let mut hdr = vec!["t_s".to_string(), "kind".into(), "ev".into()];
+        hdr.extend(keep.gates.iter().map(|&i| format!("g({})", c.gates[i].name)));
+        hdr.extend(keep.switches.iter().map(|&i| format!("s({})", c.switches[i].name)));
+        hdr.extend(keep.probes.iter().map(|&i| c.probes[i].name.clone()));
+        let mut s = Sink { f, path: path.into(), keep, line: hdr.join(",") + "\n", rows: 0 };
+        s.write_line()?;
+        Ok(s)
     }
-    Ok(())
+
+    fn write_line(&mut self) -> Result<(), String> {
+        let path = &self.path;
+        self.f.write_all(self.line.as_bytes()).map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))
+    }
+
+    pub fn put(&mut self, rows: &[Row]) -> Result<(), String> {
+        crate::guard::disk(self.path.as_ref())?;
+        for r in rows {
+            self.line.clear();
+            self.line += &format!("{},{},{}", r.t, r.kind, r.ev);
+            for i in &self.keep.gates {
+                self.line += if r.gates >> i & 1 == 1 { ",1" } else { ",0" };
+            }
+            for i in &self.keep.switches {
+                self.line += if r.bits >> i & 1 == 1 { ",1" } else { ",0" };
+            }
+            for &v in &r.vals {
+                self.line.push(',');
+                push_sci(&mut self.line, v);
+            }
+            self.line.push('\n');
+            self.write_line()?;
+            self.rows += 1;
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<usize, String> {
+        let path = &self.path;
+        self.f.flush().map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))?;
+        Ok(self.rows)
+    }
+}
+
+/// 把已经在内存里的行写成 CSV
+pub fn write_csv(c: &Circuit, rows: &[Row], keep: Option<&Keep>, path: &str) -> Result<(), String> {
+    let mut s = Sink::create(c, keep, path)?;
+    s.put(rows)?;
+    s.finish().map(|_| ())
+}
+
+/// 做网页时整份波形要放进内存，浏览器打开几百 MB 的页面也会卡死：太大就不做
+pub fn read_for_page(path: &str) -> Result<String, String> {
+    const MAX: u64 = 500 << 20;
+    let err = |e: std::io::Error| tr!("读 {path}：{e}", "cannot read {path}: {e}");
+    let n = std::fs::metadata(path).map_err(err)?.len();
+    if n > MAX {
+        let mb = n >> 20;
+        return Err(tr!("波形表 {path} 有 {mb} MB，做成网页浏览器打不开，没有做；CSV 已经写好。只看一段波形，或用 --keep 少记几个信号", "{path} is {mb} MB, too large for a browser, so no web page was written; the CSV is complete. Record a shorter part of the run, or fewer signals with --keep"));
+    }
+    std::fs::read_to_string(path).map_err(err)
 }
 
 /// meta.json 正文。`extra` 是额外的 `"键":值` 片段（不带外层逗号，可为空）。
@@ -235,6 +318,32 @@ pub fn meta_json(c: &Circuit, sim: &Sim, netlist: &str, rows: usize, extra: &str
 
 #[cfg(test)]
 mod tests {
+    /// 边算边写（几千行写一次盘）和整份留在内存里最后再写，文件逐字节相同；samples_from 和 samples_in 挑出的行相同
+    #[test]
+    fn streamed_file_is_identical() {
+        let c = Circuit::parse("V V1 vin 0 12\nGATE HS period=5u on=0.05u off=2.05u\nGATE LS period=5u on=2.15u off=4.95u\nM Q1 vin sw gate=HS ron=10m vf=0.7 rd=5m coss=500p\nM Q2 sw 0 gate=LS ron=10m vf=0.7 rd=5m coss=500p\nL L1 sw vo 10u\nC Co vo 0 100u\nR RL vo 0 2.5\n").unwrap();
+        let dir = std::env::temp_dir().join(format!("ohmseek_sink_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let mut a = Sim::new(&c, 2e-8).unwrap();
+        a.rec = Some(vec![]);
+        a.run_until(200e-6).unwrap();
+        let rows = a.rec.take().unwrap();
+        write_csv(&c, &rows, None, &path("a.csv")).unwrap();
+        let mut b = Sim::new(&c, 2e-8).unwrap();
+        b.record_to(Sink::create(&c, None, &path("b.csv")).unwrap());
+        b.run_until(200e-6).unwrap();
+        assert!(b.rec.as_ref().unwrap().len() < 4096);
+        assert_eq!(b.record_end().unwrap(), Some(rows.len()));
+        assert!(rows.len() > 10000, "{}", rows.len());
+        let (x, y) = (std::fs::read_to_string(path("a.csv")).unwrap(), std::fs::read_to_string(path("b.csv")).unwrap());
+        assert!(x == y);
+        for (t0, t1) in [(50e-6, 60e-6), (0.0, 1e-6), (199e-6, 300e-6), (300e-6, 400e-6)] {
+            assert_eq!(samples_in(&x, t0, t1), samples_from(&path("a.csv"), t0, t1).unwrap());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
     use crate::sim::from_ticks;
 

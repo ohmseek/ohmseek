@@ -232,6 +232,8 @@ pub struct Sim<'c> {
     cached: usize,
     built: usize,
     cache_max: usize,
+    /// 走到这个子步数再查一次内存
+    mem_at: u64,
     /// 各开关组合走过几次整步（多了才值得单算整步矩阵）。不跟着缓存一起丢，否则清缓存会改变舍入
     full: FastMap<Bits, u32>,
     gtk: Vec<GateTk>,
@@ -239,6 +241,10 @@ pub struct Sim<'c> {
     pub hmax: f64,
     hmax_t: i64,
     pub rec: Option<Vec<Row>>,
+    /// 边算边写盘（见 record_to）；None = 行都留在 rec 里
+    sink: Option<crate::trace::Sink>,
+    /// 写盘出的错，主循环里报
+    sink_err: Option<String>,
     /// 只记这些列（`--keep`）；None = 全部。给了它，Row::vals 就只有 keep.probes 那几个，按它的顺序
     pub keep: Option<crate::trace::Keep>,
     pub stats: Stats,
@@ -273,6 +279,9 @@ const CACHE_MAX: usize = 512 << 20;
 
 /// 一个开关组合走过这么多次整步以后才单算整步矩阵
 const HOT_AFTER: u32 = 32;
+
+/// 边算边写时攒这么多行写一次盘
+const SINK_ROWS: usize = 4096;
 
 const POST_H0: f64 = 20e-12; // 事件后第一个记录子步
 
@@ -394,12 +403,15 @@ impl<'c> Sim<'c> {
             cached: 0,
             built: 0,
             cache_max: CACHE_MAX,
+            mem_at: 0,
             full: FastMap::default(),
             gtk,
             s: State { tk: 0, t: 0.0, x: c.x0.clone(), bits: 0, gate_on, next_edge, ext_q, edge_tk, last_sign: vec![1.0; c.watch.len()] },
             hmax,
             hmax_t,
             rec: None,
+            sink: None,
+            sink_err: None,
             keep: None,
             stats: Stats::default(),
             cmps: vec![],
@@ -1126,7 +1138,33 @@ impl<'c> Sim<'c> {
         self.keep = keep;
         let gates = self.s.gate_on.iter().enumerate().fold(0, |a, (i, &g)| a | (g as Bits) << i);
         let row = Row { t: self.s.t, kind, ev, bits: self.s.bits, gates, vals };
-        self.rec.as_mut().unwrap().push(row);
+        let rec = self.rec.as_mut().unwrap();
+        rec.push(row);
+        if let (Some(s), true) = (&mut self.sink, rec.len() >= SINK_ROWS) {
+            // 留最后一行：rec 空着表示还没开始记，会补记一行起点
+            let n = rec.len() - 1;
+            if let Err(e) = s.put(&rec[..n]) {
+                self.sink_err.get_or_insert(e);
+            }
+            rec.drain(..n);
+        }
+    }
+
+    /// 从现在起记波形，边算边写进 `sink`
+    pub fn record_to(&mut self, sink: crate::trace::Sink) {
+        self.rec = Some(vec![]);
+        self.sink = Some(sink);
+    }
+
+    /// 结束记录、写完剩下的行，返回总行数；没用 record_to 时返回 None。仿真中途出错也可以调，把已经算好的存下来
+    pub fn record_end(&mut self) -> Result<Option<usize>, String> {
+        let Some(mut s) = self.sink.take() else { return Ok(None) };
+        let rows = self.rec.take().unwrap_or_default();
+        if let Some(e) = self.sink_err.take() {
+            return Err(e);
+        }
+        s.put(&rows)?;
+        s.finish().map(Some)
     }
 
     /// 在 (0, n] 个刻度里找 guard 越界的第一个刻度：按位二分（从高位起试走 2^k），每层一次矩阵乘向量。
@@ -1249,6 +1287,13 @@ impl<'c> Sim<'c> {
         let mut last_ev = i64::MIN;
         while self.s.tk < end {
             self.check_finite()?; // 上一子步发散到 NaN / Inf 就停
+            if self.stats.substeps >= self.mem_at {
+                self.mem_at = self.stats.substeps + 4096;
+                crate::guard::memory()?;
+            }
+            if let Some(e) = self.sink_err.take() {
+                return Err(e);
+            }
             if self.lines.as_ref().is_some_and(|l| self.s.tk >= l.until) {
                 self.lines_load()?;
                 continue;

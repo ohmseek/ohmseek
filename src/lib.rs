@@ -14,6 +14,7 @@ pub mod circuit;
 pub mod cores;
 pub mod ctl;
 pub mod dmat;
+pub mod guard;
 pub mod html;
 pub mod layout;
 pub mod numfmt;

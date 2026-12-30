@@ -136,15 +136,16 @@ fn line_metrics(csv: &str, n: usize, fs: f64) -> (f64, f64, f64, f64) {
     (p / (vrms * irms), 100.0 * (irms * irms - i1 * i1).max(0.0).sqrt() / i1, p, mean(&|x| x[3]))
 }
 
-type Traced<'c> = (String, f64, Sim<'c>, Option<Vec<ohmseek::sim::Row>>);
+type Traced<'c> = (String, f64, Sim<'c>, Option<usize>);
 
-fn simulate<'c>(c: &'c Circuit, lib: &CtlLib, tend: f64, win: Option<(f64, f64)>) -> Result<Traced<'c>, String> {
+fn simulate<'c>(c: &'c Circuit, lib: &CtlLib, tend: f64, win: Option<(f64, f64)>, trace: &str) -> Result<Traced<'c>, String> {
     let mut sim = Sim::new(c, 2e-6)?;
     let gate = |s: &Sim, n: &str| s.gate_index(n).ok_or_else(|| tr!("网表里没有门极 {n}", "no gate {n} in the netlist"));
     let probe = |n: &str| c.probe_index(n).ok_or_else(|| tr!("网表里没有探针 {n}", "no probe {n} in the netlist"));
     let mut ctl = Periph::new(lib, gate(&sim, "HS")?, gate(&sim, "LS")?, [probe(INPUTS[0])?, probe(INPUTS[1])?, probe(INPUTS[2])?]);
     let t0 = Instant::now();
-    let rows = run_traced(&mut sim, &mut ctl, tend, win)?;
+    let sink = win.map(|w| ohmseek::trace::Sink::create(c, None, trace).map(|s| (w, s))).transpose()?;
+    let rows = run_traced(&mut sim, &mut ctl, tend, sink)?;
     Ok((ctl.csv, t0.elapsed().as_secs_f64(), sim, rows))
 }
 
@@ -190,12 +191,13 @@ fn run() -> Result<(), String> {
         check_ctl_beside(p)?;
     }
     let (lib, ctl_name, ctl_text) = load_ctl(&c, ctl.as_deref().filter(|f| *f != "builtin"), arg("--cc").as_deref())?;
-    let (csv, wall, sim, rows) = simulate(&c, &lib, tend, win)?;
+    let (tp, tmp) = ohmseek::trace::trace_paths(&out);
+    let (csv, wall, sim, rows) = simulate(&c, &lib, tend, win, &tp)?;
     std::fs::write(&out, &csv).map_err(|e| tr!("写 {out}：{e}", "cannot write {out}: {e}"))?;
-    let traced = match &rows {
-        Some(r) => Some(ohmseek::trace::write_files(&c, &sim, r, &out, path.as_deref().unwrap_or("totem_pfc.cir"), "")?.0),
-        None => None,
-    };
+    if let Some(n) = rows {
+        let m = ohmseek::trace::meta_json(&c, &sim, path.as_deref().unwrap_or("totem_pfc.cir"), n, "");
+        std::fs::write(&tmp, m).map_err(|e| tr!("写 {tmp}：{e}", "cannot write {tmp}: {e}"))?;
+    }
     if let Some(h) = arg("--html") {
         let circuit = match &path {
             Some(p) => ohmseek::layout::drawing_for(&c, p)?,
@@ -209,8 +211,8 @@ fn run() -> Result<(), String> {
             Source { name: &ctl_name, text: &ctl_text, control: true, samples: &samples, vars: &vars },
             Source { name: &name, text: &net, control: false, samples: "", vars: &[] },
         ];
-        match &traced {
-            Some(t) => ohmseek::html::write(&h, ["图腾柱 PFC（开关细节）", "Totem-pole PFC (switching detail)"], &std::fs::read_to_string(t).map_err(|e| tr!("读 {t}：{e}", "cannot read {t}: {e}"))?, &circuit, &src)?,
+        match rows {
+            Some(_) => ohmseek::html::write(&h, ["图腾柱 PFC（开关细节）", "Totem-pole PFC (switching detail)"], &ohmseek::trace::read_for_page(&tp)?, &circuit, &src)?,
             None => ohmseek::html::write(&h, ["图腾柱 PFC", "Totem-pole PFC"], &csv, &circuit, &src)?,
         }
         println!("{}", tr!("网页：{h}", "page: {h}"));
@@ -237,16 +239,19 @@ mod tests {
     fn regulates_and_shapes_current() {
         let c = ohmseek::circuit::Circuit::parse(include_str!("../../examples/totem_pfc.cir")).unwrap();
         let lib = super::load_ctl(&c, None, None).unwrap().0;
-        let (csv, _, _, rows) = super::simulate(&c, &lib, 0.5, Some((0.3, 0.3001))).unwrap();
+        let tp = std::env::temp_dir().join(format!("totem_trace_{}.csv", std::process::id())).to_string_lossy().into_owned();
+        let (csv, _, _, rows) = super::simulate(&c, &lib, 0.5, Some((0.3, 0.3001)), &tp).unwrap();
         // 中途记一段不影响结果：窗口边界会把一步切成两步，只允许 CSV 末位（1e-5）差 1；记下的行都在窗口里
-        let plain = super::simulate(&c, &lib, 0.5, None).unwrap().0;
+        let plain = super::simulate(&c, &lib, 0.5, None, "").unwrap().0;
         assert_eq!(csv.lines().count(), plain.lines().count());
         for (a, b) in csv.lines().zip(plain.lines()).skip(1) {
             let near = a.split(',').zip(b.split(',')).all(|(x, y)| (x.parse::<f64>().unwrap() - y.parse::<f64>().unwrap()).abs() < 1.5e-5);
             assert!(near, "{a}\n{b}");
         }
-        let rows = rows.unwrap();
-        assert!(rows.len() > 100 && rows.iter().all(|r| r.t > 0.2999 && r.t < 0.3002));
+        let text = std::fs::read_to_string(&tp).unwrap();
+        let _ = std::fs::remove_file(&tp);
+        let t: Vec<f64> = text.lines().skip(1).map(|l| l.split(',').next().unwrap().parse().unwrap()).collect();
+        assert!(t.len() > 100 && rows == Some(t.len()) && t.iter().all(|t| *t > 0.2999 && *t < 0.3002));
         let (pf, thd, p, vb) = super::line_metrics(&csv, 2, lib.fs);
         assert!((vb - 400.0).abs() < 2.0, "母线 {vb}");
         assert!(pf > 0.99 && thd < 8.0, "PF {pf} THD {thd}");
@@ -257,7 +262,7 @@ mod tests {
     fn csv_columns_unchanged() {
         let c = ohmseek::circuit::Circuit::parse(include_str!("../../examples/totem_pfc.cir")).unwrap();
         let lib = super::load_ctl(&c, None, None).unwrap().0;
-        let csv = super::simulate(&c, &lib, 0.001, None).unwrap().0;
+        let csv = super::simulate(&c, &lib, 0.001, None, "").unwrap().0;
         assert_eq!(csv.lines().next().unwrap(), "t_s,vac,iL,Vbus,iref,duty,err_v,gi,g,err_i,ui,duty_on");
     }
 }

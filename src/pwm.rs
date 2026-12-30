@@ -79,6 +79,8 @@ pub struct PwmCtl<'l> {
     carry: Vec<Carry>,
     /// 每次控制计算一行：t_s、输入、登记表变量
     pub csv: String,
+    /// 边算边写的文件（见 csv_to）；None = 整份留在 csv 里
+    file: Option<(std::fs::File, String)>,
     pub steps: usize,
 }
 
@@ -106,7 +108,22 @@ impl<'l> PwmCtl<'l> {
             csv.push_str(n);
         }
         csv.push('\n');
-        Ok(PwmCtl { lib, probes, gates, isr, next_isr: if isr > 0 { 0 } else { i64::MAX }, next_pwm: 0, started: false, shadow: Pwm::default(), period_start: 0, live: vec![], pending: vec![], carry: vec![], csv, steps: 0 })
+        Ok(PwmCtl { lib, probes, gates, isr, next_isr: if isr > 0 { 0 } else { i64::MAX }, next_pwm: 0, started: false, shadow: Pwm::default(), period_start: 0, live: vec![], pending: vec![], carry: vec![], csv, file: None, steps: 0 })
+    }
+
+    /// 每次控制计算一行的表边算边写进 `path`，不堆在内存里；跑完（或出错）后调 [`PwmCtl::csv_end`]
+    pub fn csv_to(&mut self, path: &str) -> Result<(), String> {
+        let f = std::fs::File::create(path).map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))?;
+        self.file = Some((f, path.into()));
+        Ok(())
+    }
+
+    /// 把还没写的行写完
+    pub fn csv_end(&mut self) -> Result<(), String> {
+        let Some((f, path)) = &mut self.file else { return Ok(()) };
+        std::io::Write::write_all(f, self.csv.as_bytes()).map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))?;
+        self.csv.clear();
+        Ok(())
     }
 
     fn period(&self) -> i64 {
@@ -166,6 +183,10 @@ impl<'l> PwmCtl<'l> {
             self.csv.push_str(&num(x, f));
         }
         self.csv.push('\n');
+        if let (Some((_, p)), true) = (&self.file, self.csv.len() > 1 << 20) {
+            crate::guard::disk(p.as_ref())?;
+            self.csv_end()?;
+        }
         self.steps += 1;
         Ok(())
     }
