@@ -20,7 +20,7 @@
 //! 每次开关状态变化后跑一致性检查（settle），直到所有二极管的状态和电压电流自洽。
 
 use crate::circuit::{Bits, Circuit, Ctl, ModeSys};
-use crate::dmat::{eigvals, expm, solve, DMat, Op};
+use crate::dmat::{eigvals, expm, expm_low, solve, DMat, Op};
 use std::collections::HashMap;
 
 mod checks;
@@ -69,6 +69,7 @@ pub fn from_ticks(k: i64) -> f64 {
     k as f64 * TICK
 }
 
+
 pub struct ModeEntry {
     pub sys: ModeSys,
     /// 有节点悬空，断开的开关带着漏电 G_FLOAT 算的
@@ -76,6 +77,8 @@ pub struct ModeEntry {
     /// 这个开关组合的子步上限（刻度）：min(hmax, osc_step)，hot 缓存的就是这一步
     step: i64,
     hot: FastMap<i64, Op>,
+    /// 最近一次用到时的子步序号（缓存满了先丢最久没用的）
+    last: u64,
     pow: Vec<Option<Op>>,
     /// 传输线各端口送出的波和它的变化率，对 [x;u] 的行
     wave: Option<(Op, Op)>,
@@ -229,6 +232,8 @@ pub struct Sim<'c> {
     cached: usize,
     built: usize,
     cache_max: usize,
+    /// 各开关组合走过几次整步（多了才值得单算整步矩阵）。不跟着缓存一起丢，否则清缓存会改变舍入
+    full: FastMap<Bits, u32>,
     gtk: Vec<GateTk>,
     pub s: State,
     pub hmax: f64,
@@ -265,6 +270,9 @@ pub struct Sim<'c> {
 /// 各开关组合的矩阵缓存超过这么多字节就清空重来。门极多、状态多的电路走过的组合可以有几万个，不清会把内存吃光；
 /// 重算出来的矩阵一样，不影响结果
 const CACHE_MAX: usize = 512 << 20;
+
+/// 一个开关组合走过这么多次整步以后才单算整步矩阵
+const HOT_AFTER: u32 = 32;
 
 const POST_H0: f64 = 20e-12; // 事件后第一个记录子步
 
@@ -386,6 +394,7 @@ impl<'c> Sim<'c> {
             cached: 0,
             built: 0,
             cache_max: CACHE_MAX,
+            full: FastMap::default(),
             gtk,
             s: State { tk: 0, t: 0.0, x: c.x0.clone(), bits: 0, gate_on, next_edge, ext_q, edge_tk, last_sign: vec![1.0; c.watch.len()] },
             hmax,
@@ -563,9 +572,31 @@ impl<'c> Sim<'c> {
             self.built += 1;
             let wave = self.wave_rows(&sys.z, &sys.a);
             let rate = wave.is_some().then(|| Op::sparse(&sys.a));
-            self.modes.insert(bits, ModeEntry { sys, floating, step, hot: FastMap::default(), pow: vec![None; LEVELS], wave, rate });
+            self.modes.insert(bits, ModeEntry { sys, floating, step, hot: FastMap::default(), last: self.stats.substeps, pow: vec![None; LEVELS], wave, rate });
         }
         Ok(())
+    }
+
+    /// 缓存满了：先丢最久没用的组合的指数矩阵（占绝大部分），方程本身留着；方程自己就占到一半时才全清
+    fn evict(&mut self) {
+        let size = |m: &ModeEntry| m.pow.iter().flatten().chain(m.hot.values()).map(|e| e.bytes()).sum::<usize>();
+        let mut old: Vec<(u64, Bits, usize)> = self.modes.iter().map(|(&b, m)| (m.last, b, size(m))).filter(|v| v.2 > 0).collect();
+        let base = self.cached.saturating_sub(old.iter().map(|v| v.2).sum());
+        if base > self.cache_max / 2 {
+            self.modes.clear();
+            self.cached = 0;
+            return;
+        }
+        old.sort_unstable();
+        for (_, b, n) in old {
+            if self.cached <= self.cache_max / 4 * 3 {
+                break;
+            }
+            let m = self.modes.get_mut(&b).unwrap();
+            m.pow.fill(None);
+            m.hot.clear();
+            self.cached -= n;
+        }
     }
 
     pub fn sys(&self, bits: Bits) -> &ModeSys {
@@ -576,10 +607,31 @@ impl<'c> Sim<'c> {
     fn pow_mat(&mut self, bits: Bits, k: usize) -> &Op {
         let me = self.modes.get_mut(&bits).unwrap();
         if me.pow[k].is_none() {
-            self.stats.expm_calls += 1;
-            let e = me.op(expm(&me.sys.a, TICK * (1u64 << k) as f64));
-            self.cached += e.bytes();
-            me.pow[k] = Some(e);
+            if me.wave.is_some() {
+                self.stats.expm_calls += 1;
+                let e = me.op(expm(&me.sys.a, TICK * (1u64 << k) as f64));
+                self.cached += e.bytes();
+                me.pow[k] = Some(e);
+            } else {
+                if me.pow[0].is_none() {
+                    self.stats.expm_calls += 1;
+                    let mut low = expm_low(&me.sys.a, TICK, k.max(63 - me.step.leading_zeros() as usize));
+                    if low.is_empty() {
+                        low.push(expm(&me.sys.a, TICK));
+                    }
+                    for (q, e) in low.into_iter().enumerate() {
+                        self.cached += bytes(&e);
+                        me.pow[q] = Some(Op::Dense(e));
+                    }
+                }
+                let have = (0..=k).rev().find(|&q| me.pow[q].is_some()).unwrap();
+                for q in have..k {
+                    let Some(Op::Dense(e)) = &me.pow[q] else { unreachable!() };
+                    let e = e.matmul(e);
+                    self.cached += bytes(&e);
+                    me.pow[q + 1] = Some(Op::Dense(e));
+                }
+            }
         }
         me.pow[k].as_ref().unwrap()
     }
@@ -593,7 +645,13 @@ impl<'c> Sim<'c> {
     /// 走 n 个刻度：hmax 子步用整块缓存，其余按二进制位连乘
     fn advance(&mut self, bits: Bits, n: i64, x: &[f64]) -> Vec<f64> {
         let me = self.modes.get_mut(&bits).unwrap();
-        if n == me.step {
+        // 开关组合多的电路，大多数组合只走几个整步：先用二进制位连乘，走多了才算整步矩阵（一次抵上百次矩阵乘向量）
+        let whole = n == me.step && (me.wave.is_some() || {
+            let c = self.full.entry(bits).or_insert(0);
+            *c = c.saturating_add(1);
+            *c > HOT_AFTER
+        });
+        if whole {
             if !me.hot.contains_key(&n) {
                 self.stats.expm_calls += 1;
                 let e = me.op(expm(&me.sys.a, from_ticks(n)));
@@ -1204,10 +1262,10 @@ impl<'c> Sim<'c> {
             // 记录时：开关状态变化后按 20 ps ×4 递增加密采样，快过程（Ron·Coss 几十 ps）在波形上也是陡的
             let bits = self.s.bits;
             if self.cached > self.cache_max {
-                self.modes.clear();
-                self.cached = 0;
+                self.evict();
             }
             self.ensure(bits)?;
+            self.modes.get_mut(&bits).unwrap().last = self.stats.substeps;
             // 正在盯着的比较器；消隐还没完的，走到消隐结束那一刻再看。
             // 此刻已经越过门槛的（消隐刚完，或信号随开关动作跳变）立刻触发
             let mut cmps = vec![];

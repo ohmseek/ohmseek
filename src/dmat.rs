@@ -7,7 +7,7 @@
 
 /// 点积：4 路独立累加（顺序累加每步都等上一步的加法延迟；PFC+LLC 级联 0.4 s 实测整体快约 10 %，
 /// 求和顺序变了，结果差在舍入级）
-#[inline]
+#[inline(always)]
 pub fn dot(a: &[f64], x: &[f64]) -> f64 {
     let n = a.len().min(x.len());
     let (a, x) = (&a[..n], &x[..n]);
@@ -58,19 +58,51 @@ impl DMat {
     pub fn add(&mut self, i: usize, j: usize, v: f64) {
         self.a[i * self.c + j] += v;
     }
+    /// 有 AVX2 就用（只是一次算 4 个，乘加顺序不变、不用 FMA，结果逐位相同）
     pub fn matmul(&self, o: &DMat) -> DMat {
+        #[cfg(target_arch = "x86_64")]
+        if self.r > 4 && std::is_x86_feature_detected!("avx2") {
+            return unsafe { self.matmul_avx2(o) };
+        }
+        self.matmul_body(o)
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn matmul_avx2(&self, o: &DMat) -> DMat {
+        self.matmul_body(o)
+    }
+    #[inline(always)]
+    fn matmul_body(&self, o: &DMat) -> DMat {
         assert_eq!(self.c, o.r);
-        let mut m = DMat::zeros(self.r, o.c);
-        for i in 0..self.r {
-            for k in 0..self.c {
-                let v = self.a[i * self.c + k];
+        let (nk, nj) = (self.c, o.c);
+        let mut m = DMat::zeros(self.r, nj);
+        if nj == 0 {
+            return m;
+        }
+        for (i, mrow) in m.a.chunks_exact_mut(nj).enumerate() {
+            let row = &self.a[i * nk..(i + 1) * nk];
+            // 四行一组，少读写几遍结果行；((m + a) + b) + c) + d 的次序和逐行加一样
+            let mut nz = [0usize; 4];
+            let mut q = 0;
+            for (k, &v) in row.iter().enumerate() {
                 if v == 0.0 {
                     continue;
                 }
-                let orow = &o.a[k * o.c..(k + 1) * o.c];
-                let mrow = &mut m.a[i * o.c..(i + 1) * o.c];
-                for j in 0..o.c {
-                    mrow[j] += v * orow[j];
+                nz[q] = k;
+                q += 1;
+                if q == 4 {
+                    q = 0;
+                    let r = nz.map(|k| &o.a[k * nj..(k + 1) * nj]);
+                    let v = nz.map(|k| row[k]);
+                    for (j, x) in mrow.iter_mut().enumerate() {
+                        *x = *x + v[0] * r[0][j] + v[1] * r[1][j] + v[2] * r[2][j] + v[3] * r[3][j];
+                    }
+                }
+            }
+            for &k in &nz[..q] {
+                let v = row[k];
+                for (x, y) in mrow.iter_mut().zip(&o.a[k * nj..(k + 1) * nj]) {
+                    *x += v * y;
                 }
             }
         }
@@ -89,6 +121,19 @@ impl DMat {
         m
     }
     pub fn matvec(&self, x: &[f64]) -> Vec<f64> {
+        #[cfg(target_arch = "x86_64")]
+        if self.r > 4 && std::is_x86_feature_detected!("avx2") {
+            return unsafe { self.matvec_avx2(x) };
+        }
+        self.matvec_body(x)
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn matvec_avx2(&self, x: &[f64]) -> Vec<f64> {
+        self.matvec_body(x)
+    }
+    #[inline(always)]
+    fn matvec_body(&self, x: &[f64]) -> Vec<f64> {
         assert_eq!(self.c, x.len());
         (0..self.r).map(|i| dot(&self.a[i * self.c..(i + 1) * self.c], x)).collect()
     }
@@ -184,13 +229,47 @@ pub fn equilibrate(a: &DMat) -> (Vec<f64>, Vec<f64>) {
     (dr, dc)
 }
 
+/// 第 i 行 −= f × 第 k 行（只动 from 列起）
+#[inline(always)]
+fn row_sub(a: &mut [f64], c: usize, i: usize, k: usize, from: usize, f: f64) {
+    let (lo, hi) = a.split_at_mut(i.max(k) * c);
+    let (x, y) = if i > k { (&mut hi[..c], &lo[k * c..(k + 1) * c]) } else { (&mut lo[i * c..(i + 1) * c], &hi[..c]) };
+    for (p, q) in x[from..].iter_mut().zip(&y[from..]) {
+        *p += -f * q;
+    }
+}
+
+/// 函数体编两份：有 AVX2 用一次算 4 个的那份，运算次序一样，结果逐位相同
+macro_rules! simd {
+    ($(#[$m:meta])* pub fn $name:ident / $body:ident / $fast:ident ($($a:ident: $t:ty),*) -> $r:ty) => {
+        $(#[$m])*
+        pub fn $name($($a: $t),*) -> $r {
+            #[cfg(target_arch = "x86_64")]
+            if std::is_x86_feature_detected!("avx2") {
+                return unsafe { $fast($($a),*) };
+            }
+            $body($($a),*)
+        }
+        #[cfg(target_arch = "x86_64")]
+        #[target_feature(enable = "avx2")]
+        unsafe fn $fast($($a: $t),*) -> $r {
+            $body($($a),*)
+        }
+    };
+}
+
 /// 舍入噪声的相对门槛（矩阵元、判奇异的主元共用）
 pub const NOISE: f64 = 1e-14;
 
-/// 左零空间（全主元消去，先行列平衡）。返回 (主元行下标, 零空间)：零空间每行 w 满足 w·A = 0，行数 = n − 秩。
-/// 主元门槛和 solve 同一个。不用 A·Aᵀ 的特征值：那样条件数平方，1 MΩ 这种弱连接（奇异值比 1e-6，平方 1e-12）
-/// 会和真零混在一起。A 要先清过噪声（见 matmul_clean）。
-pub fn left_null(a: &DMat) -> (Vec<usize>, DMat) {
+simd! {
+    /// 左零空间（全主元消去，先行列平衡）。返回 (主元行下标, 零空间)：零空间每行 w 满足 w·A = 0，行数 = n − 秩。
+    /// 主元门槛和 solve 同一个。不用 A·Aᵀ 的特征值：那样条件数平方，1 MΩ 这种弱连接（奇异值比 1e-6，平方 1e-12）
+    /// 会和真零混在一起。A 要先清过噪声（见 matmul_clean）。
+    pub fn left_null / left_null_body / left_null_avx2 (a: &DMat) -> (Vec<usize>, DMat)
+}
+
+#[inline(always)]
+fn left_null_body(a: &DMat) -> (Vec<usize>, DMat) {
     let n = a.r;
     assert_eq!(a.c, n);
     let (dr, dc) = equilibrate(a);
@@ -208,8 +287,9 @@ pub fn left_null(a: &DMat) -> (Vec<usize>, DMat) {
     for k in 0..n {
         let (mut pi, mut pj, mut pv) = (k, k, 0.0f64);
         for i in k..n {
-            for j in k..n {
-                let v = m.at(row[i], col[j]).abs();
+            let r = &m.a[row[i] * n..(row[i] + 1) * n];
+            for (j, &c) in col.iter().enumerate().skip(k) {
+                let v = r[c].abs();
                 if v > pv {
                     (pi, pj, pv) = (i, j, v);
                 }
@@ -227,11 +307,8 @@ pub fn left_null(a: &DMat) -> (Vec<usize>, DMat) {
             if f == 0.0 {
                 continue;
             }
-            for j in 0..n {
-                let (v, u) = (m.at(rk, j), w.at(rk, j));
-                m.add(ri, j, -f * v);
-                w.add(ri, j, -f * u);
-            }
+            row_sub(&mut m.a, n, ri, rk, 0, f);
+            row_sub(&mut w.a, n, ri, rk, 0, f);
         }
     }
     let mut nul = DMat::zeros(n - rank, n);
@@ -245,9 +322,14 @@ pub fn left_null(a: &DMat) -> (Vec<usize>, DMat) {
     (piv, nul)
 }
 
-/// 解 A X = B（先行列平衡，再部分主元高斯消去）。A 奇异返回 None。
-/// 判奇异：平衡后的主元 ≤ 1e-14（平衡后各行列最大元 ~1，相当于按行列各自量级的相对门槛）。
-pub fn solve(a: &DMat, b: &DMat) -> Option<DMat> {
+simd! {
+    /// 解 A X = B（先行列平衡，再部分主元高斯消去）。A 奇异返回 None。
+    /// 判奇异：平衡后的主元 ≤ 1e-14（平衡后各行列最大元 ~1，相当于按行列各自量级的相对门槛）。
+    pub fn solve / solve_body / solve_avx2 (a: &DMat, b: &DMat) -> Option<DMat>
+}
+
+#[inline(always)]
+fn solve_body(a: &DMat, b: &DMat) -> Option<DMat> {
     let n = a.r;
     assert_eq!(a.c, n);
     assert_eq!(b.r, n);
@@ -289,24 +371,20 @@ pub fn solve(a: &DMat, b: &DMat) -> Option<DMat> {
             if f == 0.0 {
                 continue;
             }
-            for j in k..n {
-                let v = m.at(k, j);
-                m.add(i, j, -f * v);
-            }
-            for j in 0..x.c {
-                let v = x.at(k, j);
-                x.add(i, j, -f * v);
-            }
+            row_sub(&mut m.a, n, i, k, k, f);
+            row_sub(&mut x.a, b.c, i, k, 0, f);
         }
     }
     for k in (0..n).rev() {
-        let piv = m.at(k, k);
-        for j in 0..x.c {
-            let mut s = x.at(k, j);
-            for i in k + 1..n {
-                s -= m.at(k, i) * x.at(i, j);
+        for i in k + 1..n {
+            let f = m.at(k, i);
+            if f != 0.0 {
+                row_sub(&mut x.a, b.c, k, i, 0, f);
             }
-            x.set(k, j, s / piv);
+        }
+        let piv = m.at(k, k);
+        for v in &mut x.a[k * b.c..(k + 1) * b.c] {
+            *v /= piv;
         }
     }
     // 未知量按列缩放还原：A·diag(dc)·y = b → x = diag(dc)·y
@@ -425,6 +503,58 @@ pub fn expm(a: &DMat, h: f64) -> DMat {
         }
     }
     e
+}
+
+/// e^{A·h}、e^{A·2h}、e^{A·4h} … 共至多 `top + 1` 个，到缩放后 1-范数超过 0.5 为止（往上由调用方逐级平方：
+/// e^{A·2^(k+1)·h} = (e^{A·2^k·h})²，和 `expm` 自己的平方是同一串运算）。
+/// 各级共用一组幂 B^p（平衡后的 B），每级只是 12 阶 Taylor 的线性组合，不用各算 12 次矩阵乘。
+/// h 本身就太大时返回空。
+pub fn expm_low(a: &DMat, h: f64, top: usize) -> Vec<DMat> {
+    const P: usize = 12;
+    let n = a.r;
+    let d = balance(a);
+    let mut b = a.scale(h);
+    for i in 0..n {
+        for j in 0..n {
+            b.a[i * n + j] *= d[j] / d[i];
+        }
+    }
+    let nrm = b.norm1();
+    // 幂按最高一级缩放（‖B‖ ≤ 0.5），不会上溢；往下各级乘 2 的负幂，精确
+    let hi = (0..=top).take_while(|&k| nrm * (1u64 << k) as f64 <= 0.5).count();
+    if hi == 0 || !nrm.is_finite() {
+        return vec![];
+    }
+    let b = b.scale((1u64 << (hi - 1)) as f64);
+    let mut pw = vec![b.clone()];
+    let mut f = 1.0;
+    for p in 2..=P {
+        pw.push(b.matmul(&pw[p - 2]));
+    }
+    for (p, m) in pw.iter_mut().enumerate() {
+        f *= (p + 1) as f64;
+        *m = m.scale(1.0 / f);
+        for i in 0..n {
+            for j in 0..n {
+                m.a[i * n + j] *= d[i] / d[j];
+            }
+        }
+    }
+    (0..hi)
+        .map(|k| {
+            let t = 0.5f64.powi((hi - 1 - k) as i32);
+            let mut e = pw[P - 1].scale(t);
+            for m in pw[..P - 1].iter().rev() {
+                for (x, y) in e.a.iter_mut().zip(&m.a) {
+                    *x = (*x + y) * t;
+                }
+            }
+            for i in 0..n {
+                e.a[i * n + i] += 1.0;
+            }
+            e
+        })
+        .collect()
 }
 
 /// 不平衡的缩放平方 + Taylor（对照 / 测试用）
