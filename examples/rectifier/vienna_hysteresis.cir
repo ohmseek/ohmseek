@@ -1,0 +1,41 @@
+* 滞环电流控制的维也纳整流器 400 Vac → 800 V / 10 kW：电流碰到给定上下 1 A 的边界就切换，不用载波，开关频率自己变
+* Vienna rectifier with hysteresis current control, 400 Vac to 800 V / 10 kW: each phase switches when its current reaches 1 A above or below the reference; there is no carrier and the switching frequency varies
+*
+* 比较每 1 us 做一次，相当于 1 MHz 时钟的数字比较器。电路和 vienna.cir 相同，可以对照看两种控制的电流纹波。
+* The comparison runs every 1 us, like a digital comparator clocked at 1 MHz. The circuit is the same as vienna.cir, so the current ripple of the two methods can be compared.
+*
+* 跑法 / run: ohmseek examples/rectifier/vienna_hysteresis.cir --ctl examples/rectifier/vienna_hysteresis.c --tend 0.2 --trace 0.185 0.1852 --out vienna_hysteresis.csv --html vienna_hysteresis.html
+
+V  Va   a0 0 0 amp=326.6 f=50 ph=0
+L  La   a0 a   1m
+V  Vb   b0 0 0 amp=326.6 f=50 ph=-120
+L  Lb   b0 b   1m
+V  Vc   c0 0 0 amp=326.6 f=50 ph=120
+L  Lc   c0 c   1m
+GATE GA ext
+GATE GB ext
+GATE GC ext
+D  Da1  a bus  vf=0.9 ron=20m
+D  Da2  m a    vf=0.9 ron=20m
+M  Qa1  a xa   gate=GA ron=20m vf=0.8 rd=10m coss=200p
+M  Qa2  mid xa gate=GA ron=20m vf=0.8 rd=10m coss=200p
+D  Db1  b bus  vf=0.9 ron=20m
+D  Db2  m b    vf=0.9 ron=20m
+M  Qb1  b xb   gate=GB ron=20m vf=0.8 rd=10m coss=200p
+M  Qb2  mid xb gate=GB ron=20m vf=0.8 rd=10m coss=200p
+D  Dc1  c bus  vf=0.9 ron=20m
+D  Dc2  m c    vf=0.9 ron=20m
+M  Qc1  c xc   gate=GC ron=20m vf=0.8 rd=10m coss=200p
+M  Qc2  mid xc gate=GC ron=20m vf=0.8 rd=10m coss=200p
+C  C1   bus mid 1000u
+C  C2   mid m  1000u
+R  RL   bus m  64
+.probe ea = v(a0)
+.probe eb = v(b0)
+.probe ia = i(La)
+.probe ib = i(Lb)
+.probe ic = i(Lc)
+.probe Vc1 = v(bus,mid)
+.probe Vc2 = v(mid,m)
+.probe Vdc = v(bus,m)
+.ic v(bus)=390 v(mid)=0 v(m)=-390

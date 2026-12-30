@@ -1,0 +1,23 @@
+* 磁芯饱和的反激 48 V → 约 24 V / 60 W，80 kHz，断续：励磁电流过 5 A 后电感从 40 uH 掉到 10 uH，峰值冲到约 9 A，不饱和时只有 6 A
+* Flyback with a saturating core, 48 V to about 24 V / 60 W, 80 kHz, discontinuous: above 5 A the magnetizing inductance drops from 40 uH to 10 uH and the peak current shoots up to about 9 A instead of 6 A
+*
+* 删掉 Lm 那行的 sat=5:10u 再跑一次，就是不饱和的波形
+* Remove sat=5:10u from the Lm line and run again to see the waveform without saturation
+*
+* 跑法 / run: ohmseek examples/dcdc/flyback_saturation.cir --pss --record 3 --out flyback_saturation.csv --html flyback_saturation.html
+
+V  Vin  vin 0 48
+GATE G  period=12.5u on=0 off=5u
+L  Lm   vin sw 40u sat=5:10u
+K  T    2:1    vin sw  0 s
+M  Q1   sw 0   gate=G ron=20m vf=0.8 rd=10m
+D  D1   s vo   vf=0.7 ron=10m
+C  Co   vo 0   470u
+R  RL   vo 0   9.5
+.probe iLm = i(Lm)
+.probe flux = flux(Lm)
+.probe iD = i(D1)
+.probe Vds = v(sw)
+.probe Vo = v(vo)
+.ic v(vo)=24
+.period 12.5u

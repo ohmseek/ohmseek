@@ -1,0 +1,25 @@
+* 三角波 / 方波发生器：积分器 U1 加滞回比较器，10 kHz，三角波 ±5 V，方波 ±10 V
+* Triangle and square wave generator: integrator U1 plus a comparator with hysteresis, 10 kHz, +/-5 V triangle and +/-10 V square wave
+*
+* 三角波碰到 ±Vsat*R1/R2 时比较器翻转，积分方向跟着反过来。R1 / R2 定幅值，R、C 定频率：f = R2/(4*R1*R*C)。
+* The comparator flips when the triangle reaches +/-Vsat*R1/R2 and the integrator changes direction. R1 / R2 sets the amplitude, R and C the frequency.
+*
+* 比较器分两级（X1、U2），中间的 Rp、Cp 是它的响应时间 0.3 us；正反馈电路必须有这样一个延时才有确定的解。
+* The comparator is split into X1 and U2; Rp and Cp are its 0.3 us response time. A circuit with positive feedback needs such a delay to have a definite solution.
+*
+* 跑法 / run: ohmseek examples/analog/triangle_generator.cir --tend 1m --from 0.5m --out triangle_generator.csv --html triangle_generator.html
+
+R  R    sq n1  10k
+C  C    n1 tri 5n
+E  U1   tri 0  -1e6*v(n1)
+R  R1   tri p  10k
+R  R2   p sq   20k
+E  X1   x 0    1000*v(p) min=-15 max=15
+R  Rp   x y    1k
+C  Cp   y 0    300p
+E  U2   sq 0   v(y) min=-10 max=10
+.probe Vtri = v(tri)
+.probe Vsq = v(sq)
+.probe Vp = v(p)
+.ic v(y)=15
+.period 100u

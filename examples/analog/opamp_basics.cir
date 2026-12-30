@@ -1,0 +1,23 @@
+* 运放三种基本接法，输入 0.5 V / 1 kHz 正弦：反相放大（-10 倍）、同相放大（11 倍）、差分放大（10 倍，对 0.5 V 基准）
+* Three basic op-amp circuits driven by a 0.5 V, 1 kHz sine: inverting (gain -10), non-inverting (gain 11) and difference amplifier (gain 10, against a 0.5 V reference)
+*
+* 跑法 / run: ohmseek examples/analog/opamp_basics.cir --tend 2m --out opamp_basics.csv --html opamp_basics.html
+
+V  Vin  in 0   0 amp=0.5 f=1k
+R  R1   in n1  10k
+R  R2   n1 o1  100k
+E  U1   o1 0   -1e6*v(n1) min=-12 max=12
+R  R3   0 n2   10k
+R  R4   n2 o2  100k
+E  U2   o2 0   1e6*v(in,n2) min=-12 max=12
+V  Vref ref 0  0.5
+R  R5   in n3  10k
+R  R6   n3 o3  100k
+R  R7   ref p3 10k
+R  R8   p3 0   100k
+E  U3   o3 0   1e6*v(p3,n3) min=-12 max=12
+.probe Vin = v(in)
+.probe Vo1 = v(o1)
+.probe Vo2 = v(o2)
+.probe Vo3 = v(o3)
+.period 1m

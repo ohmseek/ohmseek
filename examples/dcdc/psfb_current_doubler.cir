@@ -1,0 +1,35 @@
+* 移相全桥加倍流整流 400 V → 12 V / 50 A，100 kHz，变压器和两只输出电感做在同一副磁芯上：两相纹波在输出端大半抵消
+* Phase-shifted full bridge with a current-doubler rectifier, 400 V to 12 V / 50 A, 100 kHz, transformer and both output inductors on one core: the two ripple currents largely cancel at the output
+*
+* 磁芯的两个边柱各绕一半原边和一个副边，副边绕组同时就是输出电感。等效电路是两只原边串联的变压器，Lm1、Lm2 是边柱气隙定的电感。
+* Each outer leg of the core carries half the primary and one secondary, and the secondary doubles as the output inductor. The equivalent circuit
+* is two transformers with their primaries in series; Lm1 and Lm2 are the inductances set by the gaps in the outer legs.
+*
+* 跑法 / run: ohmseek examples/dcdc/psfb_current_doubler.cir --pss --record 3 --out psfb_current_doubler.csv --html psfb_current_doubler.html
+
+V  Vin  vin 0 400
+GATE GA period=10u on=0.1u off=5u
+GATE GB period=10u on=5.1u off=10u
+GATE GC period=10u on=4.0u off=8.9u
+GATE GD period=10u on=9.0u off=3.9u
+M  Q1   vin a  gate=GA ron=50m vf=0.8 rd=20m coss=200p
+M  Q2   a 0    gate=GB ron=50m vf=0.8 rd=20m coss=200p
+M  Q3   vin b  gate=GC ron=50m vf=0.8 rd=20m coss=200p
+M  Q4   b 0    gate=GD ron=50m vf=0.8 rd=20m coss=200p
+L  Lk   a p    5u
+K  T1   12:1   p q  x1 vo
+K  T2   12:1   q b  vo x2
+L  Lm1  x1 vo  5u
+L  Lm2  x2 vo  5u
+D  D1   0 x1   vf=0.5 ron=1m
+D  D2   0 x2   vf=0.5 ron=1m
+C  Co   vo 0   470u
+R  RL   vo 0   0.24
+.probe iLk = i(Lk)
+.probe Vab = v(a,b)
+.probe iLm1 = i(Lm1)
+.probe iLm2 = i(Lm2)
+.probe iSum = i(Lm1) + i(Lm2)
+.probe Vo = v(vo)
+.ic v(vo)=12 i(Lm1)=25 i(Lm2)=25
+.period 10u

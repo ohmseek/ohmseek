@@ -1,0 +1,38 @@
+* 三相单级光伏并网逆变器 640 V / 11.9 kW → 400 Vac 电网，20 kHz：锁相环找电网角度，扰动观察法直接调直流母线电压找最大功率
+* Three-phase single-stage photovoltaic inverter, 640 V / 11.9 kW to a 400 Vac grid, 20 kHz: a phase-locked loop finds the grid angle and perturb and observe moves the dc bus voltage to the maximum power point
+*
+* 光伏阵列用 20 A 电流源加两段二极管折线代替，最大功率点在第二个拐点 640 V / 18.7 A。前 40 ms 只锁相，不发脉冲。
+* The array is a 20 A current source with a two-segment diode curve; the maximum power point is the second corner, 640 V / 18.7 A. For the first 40 ms
+* the inverter only locks to the grid and sends no pulses.
+*
+* 跑法 / run: ohmseek examples/inverter/pv_inverter_3ph.cir --ctl examples/inverter/pv_inverter_3ph.c --tend 0.6 --trace 0.58 0.5802 --out pv_inverter_3ph.csv --html pv_inverter_3ph.html
+
+G  Isc  m bus  20
+D  D1   bus m  vf=560 ron=60
+D  D2   bus m  vf=640 ron=5
+C  Cbus bus m  1000u
+GATE AH ext
+GATE AL ext
+GATE BH ext
+GATE BL ext
+GATE CH ext
+GATE CL ext
+M  QA1  bus a  gate=AH ron=20m vf=0.8 rd=10m coss=300p
+M  QA2  a m    gate=AL ron=20m vf=0.8 rd=10m coss=300p
+M  QB1  bus b  gate=BH ron=20m vf=0.8 rd=10m coss=300p
+M  QB2  b m    gate=BL ron=20m vf=0.8 rd=10m coss=300p
+M  QC1  bus c  gate=CH ron=20m vf=0.8 rd=10m coss=300p
+M  QC2  c m    gate=CL ron=20m vf=0.8 rd=10m coss=300p
+L  La   a a0   2m
+L  Lb   b b0   2m
+L  Lc   c c0   2m
+V  Va   a0 0 0 amp=326.6 f=50 ph=70
+V  Vb   b0 0 0 amp=326.6 f=50 ph=-50
+V  Vc   c0 0 0 amp=326.6 f=50 ph=190
+.probe ea = v(a0)
+.probe eb = v(b0)
+.probe ia = i(La)
+.probe ib = i(Lb)
+.probe Vpv = v(bus,m)
+.probe Ipv = i(Isc) - i(D1) - i(D2)
+.ic v(bus)=360 v(m)=-360

@@ -1,0 +1,31 @@
+* 晶闸管斩波器 200 V → 约 100 V / 20 A，500 Hz，电容强迫换流：直流电路里电流不会自己过零，靠充好反压的电容把主管 T1 关掉
+* Thyristor chopper, 200 V to about 100 V / 20 A, 500 Hz, with capacitor commutation: dc current never crosses zero by itself, so a precharged capacitor turns the main thyristor T1 off
+*
+* T1 导通时，电容电压经 Lr、D1 谐振翻转；触发辅管 T2，电容把反压加到 T1 上，T1 关断；之后负载电流把电容充回来，再转到 D2 续流。
+* While T1 conducts, the capacitor voltage reverses through Lr and D1. Firing T2 puts that voltage across T1 in reverse and turns it off; the load
+* current then recharges the capacitor and moves over to D2.
+*
+* T1 的关断时间必须小于 C*Vin/Io = 100 us，否则换流失败
+* T1 must recover within C*Vin/Io = 100 us, otherwise commutation fails
+*
+* 跑法 / run: ohmseek examples/dcdc/thyristor_chopper.cir --tend 0.1 --from 0.09 --out thyristor_chopper.csv --html thyristor_chopper.html
+
+V  Vin  vin 0 200
+GATE G2 period=2m on=0 off=50u
+GATE G1 period=2m on=1.2m off=1.25m
+T  T1   vin x  gate=G1 vf=1.2 ron=5m
+T  T2   vin y  gate=G2 vf=1.2 ron=5m
+C  C1   y x    10u
+L  Lr   y d    100u
+D  D1   d vin  vf=0.8 ron=5m
+D  D2   0 x    vf=0.8 ron=5m
+L  L1   x vo   50m
+R  RL   vo 0   5
+.probe Vx = v(x)
+.probe Vc = v(y,x)
+.probe VT1 = v(vin,x)
+.probe iT1 = i(T1)
+.probe iT2 = i(T2)
+.probe iD2 = i(D2)
+.probe iL = i(L1)
+.period 2m

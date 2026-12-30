@@ -1,0 +1,35 @@
+# 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
+
+at Vin -3 12 v
+at R1 10 8 h
+at R2 18 2 h
+at U1 18 9 h opamp
+wire in -3,10 -3,8 5,8 8,8
+wire in 5,8 5,22 40,22 55,22 55,8 62,8
+wire in 40,22 40,10 42,10
+wire n1 12,8 14,8 16,8
+wire n1 14,8 14,2 16,2
+wire o1 20,2 22,2 22,9
+wire o1 20,9 22,9 25,9
+wire 0 16,10 15,10 15,11
+at R3 36 8 h
+at R4 44 2 h
+at U2 44 9 h opamp
+wire 0 34,8 33,8 33,9
+wire n2 38,8 40,8 42,8
+wire n2 40,8 40,2 42,2
+wire o2 46,2 48,2 48,9
+wire o2 46,9 48,9 51,9
+at R5 64 8 h
+at R6 72 2 h
+at U3 72 9 h opamp
+at R7 64 14 h
+at R8 69 17 v
+at Vref 59 17 v
+wire n3 66,8 68,8 70,8
+wire n3 68,8 68,2 70,2
+wire o3 74,2 76,2 76,9
+wire o3 74,9 76,9 79,9
+wire ref 62,14 59,14 59,15
+wire p3 66,14 69,14 69,15
+wire p3 69,14 69,10 70,10

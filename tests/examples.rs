@@ -122,6 +122,26 @@ const CASES: &[(&str, &str, &str, &str, f64, f64, f64)] = &[
     ("pfc/totem_pfc_thd", r#"--ctl examples/pfc/totem_pfc_thd.c --tend 0.3 --trace 0.28 0.3 --keep "vac iL Vbus""#, "Vbus", "avg", 400.0, 0.004, 0.2), // Vref
     ("pfc/totem_pfc_thd", r#"--ctl examples/pfc/totem_pfc_thd.c --tend 0.3 --trace 0.28 0.3 --keep "vac iL Vbus""#, "iL", "rms", 2.272727272727273, 0.03, 0.2), // Po/Vac
     ("pfc/totem_pfc_thd", r#"--ctl examples/pfc/totem_pfc_thd.c --tend 0.3 --trace 0.28 0.3 --keep "vac iL Vbus""#, "|vac|:|iL|", "pf", 1.0, 0.01, 0.2), // 1
+    ("dcdc/buck_cascaded", "--ctl examples/dcdc/buck_cascaded.c --tend 8m --trace 1.95m 2.1m", "iL", "avg", 15.0, 0.005, 0.007), // Imax
+    ("dcdc/buck_cascaded", "--ctl examples/dcdc/buck_cascaded.c --tend 8m --trace 1.95m 2.1m", "Vo", "avg", 5.153873616565513, 0.01, 0.007), // Imax*(RL || RL2)
+    ("dcdc/buck_junction_temp", "--ctl examples/dcdc/buck_junction_temp.c --tend 0.12 --trace 0.1199 0.12", "Vo", "avg", 12.0, 0.003, 0.1), // Vref
+    ("dcdc/buck_junction_temp", "--ctl examples/dcdc/buck_junction_temp.c --tend 0.12 --trace 0.1199 0.12", "Tj", "max", 94.56826464816372, 0.01, 0.0), // Ta + Rth*(I^2*D*R25*(1 + 0.006*(Tj-25)) + Vin*I*tov*fs/2)
+    ("dcdc/psfb_current_doubler", "--pss --record 3", "Vo", "avg", 11.993055555555557, 0.02, 0.0), // Vin/n*(D - Lk*Io/(n*Vin*T)) - Vf
+    ("dcdc/psfb_current_doubler", "--pss --record 3", "iLm1", "avg", 24.985532407407412, 0.02, 0.0), // Io/2
+    ("dcdc/thyristor_chopper", "--tend 0.1 --from 0.09", "Vx", "avg", 100.0, 0.03, 0.0), // Vin*f*(ton + 2*C*Vin/Io)
+    ("dcdc/flyback_saturation", "--pss --record 3", "iLm", "max", 9.000000000000002, 0.03, 0.0), // Isat + (Vin*ton - L1*Isat)/L2
+    ("dcdc/flyback_saturation", "--pss --record 3", "flux", "max", 0.00024000000000000003, 0.01, 0.0), // Vin*ton
+    ("rectifier/vienna_hysteresis", "--ctl examples/rectifier/vienna_hysteresis.c --tend 0.2 --trace 0.185 0.1852", "Vdc", "avg", 800.0, 0.003, 0.16), // Vref
+    ("rectifier/vienna_hysteresis", "--ctl examples/rectifier/vienna_hysteresis.c --tend 0.2 --trace 0.185 0.1852", "ia", "rms", 14.433696288763983, 0.03, 0.16), // P/(3*Vph)
+    ("rectifier/vienna_hysteresis", "--ctl examples/rectifier/vienna_hysteresis.c --tend 0.2 --trace 0.185 0.1852", "ea:ia", "pf", 1.0, 0.01, 0.16), // 1
+    ("inverter/pv_inverter_3ph", "--ctl examples/inverter/pv_inverter_3ph.c --tend 0.6 --trace 0.58 0.5802", "Ppv", "avg", 11946.666666666668, 0.01, 0.5), // Vmpp*Impp
+    ("inverter/pv_inverter_3ph", "--ctl examples/inverter/pv_inverter_3ph.c --tend 0.6 --trace 0.58 0.5802", "f", "avg", 50.0, 0.0002, 0.5), // fgrid
+    ("inverter/pv_inverter_3ph", "--ctl examples/inverter/pv_inverter_3ph.c --tend 0.6 --trace 0.58 0.5802", "ea:ia", "pf", 1.0, 0.003, 0.5), // 1
+    ("analog/opamp_basics", "--tend 2m", "Vo1", "rms", 3.5355339059327373, 0.003, 0.0), // R2/R1*Vin
+    ("analog/opamp_basics", "--tend 2m", "Vo2", "max", 5.5, 0.003, 0.0), // (1 + R4/R3)*Vin
+    ("analog/opamp_basics", "--tend 2m", "Vo3", "avg", 5.0, 0.003, 0.0), // R6/R5*Vref
+    ("analog/triangle_generator", "--tend 1m --from 0.5m", "Vtri", "max", 5.0, 0.01, 0.0), // Vsat*R1/R2
+    ("analog/triangle_generator", "--tend 1m --from 0.5m", "Vsq", "rms", 10.0, 0.01, 0.0), // Vsat
 ];
 
 /// CSV 里两列：（t_s，name）
