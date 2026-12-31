@@ -1,0 +1,25 @@
+* 四开关 Buck-Boost 10~30 V → 20 V / 3 A，250 kHz：输入按 100 Hz 在输出上下来回摆，升压和降压之间平滑过渡，输出不动
+* Four-switch buck-boost, 10 V to 30 V in, 20 V / 3 A out, 250 kHz: the input swings above and below the output at 100 Hz, and the converter moves smoothly between step-up and step-down
+*
+* Q1、Q2 是降压桥臂，Q3、Q4 是升压桥臂，电感接在两个桥臂中点之间。输入高时 Q1、Q2 调压，输入低时 Q3、Q4 调压。
+* Q1 and Q2 form the buck leg, Q3 and Q4 the boost leg, and the inductor connects their midpoints. The buck leg regulates at high input, the boost leg at low input.
+*
+* 跑法 / run: ohmseek examples/dcdc/four_switch_buck_boost.cir --ctl examples/dcdc/four_switch_buck_boost.c --tend 24m --trace 17.45m 17.47m --out four_switch_buck_boost.csv --html four_switch_buck_boost.html
+
+V  Vin  vin 0 20 amp=10 f=100
+GATE AH ext
+GATE AL ext
+GATE BL ext
+GATE BH ext
+M  Q1   vin a  gate=AH ron=8m vf=0.8 rd=5m
+M  Q2   a 0    gate=AL ron=8m vf=0.8 rd=5m
+L  L1   a b    10u
+M  Q3   b 0    gate=BL ron=8m vf=0.8 rd=5m
+M  Q4   vo b   gate=BH ron=8m vf=0.8 rd=5m
+R  ESR  vo c   5m
+C  Co   c 0    220u
+R  RL   vo 0   6.6667
+.probe Vin = v(vin)
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.period 4u

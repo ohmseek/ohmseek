@@ -1,0 +1,54 @@
+* 两个双有源桥输入串联、输出并联 1500 V → 400 V / 20 kW，80 kHz：前 5 ms 不管均压，两个输入电容的电压越差越远；均压打开后收回来
+* Two dual active bridges, inputs in series and outputs in parallel, 1500 V to 400 V / 20 kW, 80 kHz: without balancing the two input voltages drift apart during the first 5 ms, and they converge once balancing is switched on
+*
+* 输入串联后每个桥只承受一半电压，1200 V 的管子就够用。两只漏感故意差了 10 %，实际产品总会差一点。
+* 双有源桥从输入拿的电流跟自己的输入电压无关，电压高的那个不会自动多拿，所以不会自己均压，必须由控制来管。对照例程 llc_isop.cir，LLC 能自己均压。
+* With the inputs in series each bridge sees half of the voltage, so 1200 V switches are enough. The two leakage inductances differ by 10 % on purpose; real parts always differ a little.
+* The input current of a dual active bridge does not depend on its own input voltage, so the one with the higher voltage does not draw more by itself: there is no natural
+* balancing and the control has to do it. Compare with llc_isop.cir, where the LLC converters balance themselves.
+*
+* 跑法 / run: ohmseek examples/dcdc/dab_isop.cir --ctl examples/dcdc/dab_isop.c --tend 0.025 --trace 0.02 0.02004 --out dab_isop.csv --html dab_isop.html
+
+V  Vin  p 0    1500
+C  C1   p mid  100u
+C  C2   mid 0  100u
+GATE A1 ext
+GATE B1 ext
+GATE C1 ext
+GATE D1 ext
+GATE A2 ext
+GATE B2 ext
+GATE C2 ext
+GATE D2 ext
+M  Q1   p a1  gate=A1 ron=30m vf=1.5 rd=15m
+M  Q2   a1 mid  gate=B1 ron=30m vf=1.5 rd=15m
+M  Q3   p b1  gate=B1 ron=30m vf=1.5 rd=15m
+M  Q4   b1 mid  gate=A1 ron=30m vf=1.5 rd=15m
+L  Lk1  a1 x1  56u
+K  T1   15:8  x1 b1  c1 d1
+M  Q5   vo c1  gate=C1 ron=12m vf=1.5 rd=6m
+M  Q6   c1 0   gate=D1 ron=12m vf=1.5 rd=6m
+M  Q7   vo d1  gate=D1 ron=12m vf=1.5 rd=6m
+M  Q8   d1 0   gate=C1 ron=12m vf=1.5 rd=6m
+M  Q9   mid a2  gate=A2 ron=30m vf=1.5 rd=15m
+M  Q10   a2 0  gate=B2 ron=30m vf=1.5 rd=15m
+M  Q11   mid b2  gate=B2 ron=30m vf=1.5 rd=15m
+M  Q12   b2 0  gate=A2 ron=30m vf=1.5 rd=15m
+L  Lk2  a2 x2  62u
+K  T2   15:8  x2 b2  c2 d2
+M  Q13   vo c2  gate=C2 ron=12m vf=1.5 rd=6m
+M  Q14   c2 0   gate=D2 ron=12m vf=1.5 rd=6m
+M  Q15   vo d2  gate=D2 ron=12m vf=1.5 rd=6m
+M  Q16   d2 0   gate=C2 ron=12m vf=1.5 rd=6m
+C  Co   vo 0   200u
+R  RL   vo 0   8
+.probe Vo = v(vo)
+.probe V1 = v(p,mid)
+.probe V2 = v(mid)
+.probe iL1 = i(Lk1)
+.probe iL2 = i(Lk2)
+.probe Vp1 = v(a1,b1)
+.probe Vs1 = v(c1,d1)
+.probe iCo = i(Co)
+.ic v(vo)=400 v(mid)=750
+.period 12.5u

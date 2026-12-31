@@ -1,0 +1,36 @@
+* 有源钳位正激 48 V → 5 V / 20 A，250 kHz，同步整流：钳位管把变压器励磁电流反过来，磁芯每个周期都复位；1.5 ms 时负载从 10 A 跳到 20 A
+* Active-clamp forward converter, 48 V to 5 V / 20 A, 250 kHz, synchronous rectification: the clamp switch reverses the magnetizing current, so the core resets in every period; the load steps from 10 A to 20 A at 1.5 ms
+*
+* 主管 Q1 关断后，励磁电流经 Q2 流进钳位电容 Cc，Cc 上的电压稳在 Vin/(1-D)，这也就是 Q1 承受的电压。
+* After Q1 turns off, the magnetizing current flows through Q2 into the clamp capacitor Cc. Its voltage settles at Vin/(1-D), which is also the
+* voltage across Q1.
+*
+* 跑法 / run: ohmseek examples/dcdc/active_clamp_forward.cir --ctl examples/dcdc/active_clamp_forward.c --tend 3m --trace 2.9m 2.912m --out active_clamp_forward.csv --html active_clamp_forward.html
+
+V  Vin  vin 0 48
+GATE G1 ext
+GATE G2 ext
+GATE G3 ext
+GATE G4 ext
+L  Lm   vin d  80u
+K  T1   4:1    vin d  s1 s2
+M  Q1   d 0    gate=G1 ron=15m vf=0.8 rd=5m coss=300p
+M  Q2   cc d   gate=G2 ron=100m vf=0.8 rd=20m
+C  Cc   cc 0   220n
+M  Q3   s2 0   gate=G3 ron=1.5m vf=0.7 rd=2m
+M  Q4   s1 0   gate=G4 ron=1.5m vf=0.7 rd=2m
+L  L1   s1 vo  2.2u
+R  ESR  vo c   3m
+C  Co   c 0    680u
+R  RL   vo 0   0.5
+GATE STEP period=100m on=1.5m off=100m
+S  S1   vo ls  gate=STEP ron=0.1m
+R  RL2  ls 0   0.5
+.probe Vin = v(vin)
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.probe Vcc = v(cc)
+.probe Vds = v(d)
+.probe iLm = i(Lm)
+.ic v(cc)=48
+.period 4u

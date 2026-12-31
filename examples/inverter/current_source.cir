@@ -1,0 +1,43 @@
+* 三相电流源逆变器 400 Vdc → 400 Vac / 10 kW，30 kHz：直流侧是电感不是电容，天生能升压，输出直接就是光滑的正弦
+* Three-phase current-source inverter, 400 Vdc to 400 Vac / 10 kW, 30 kHz: an inductor instead of a capacitor on the dc side, step-up by nature, and a smooth sine at the output
+*
+* 电感电流必须一直有路可走，所以上排、下排任何时刻都各有一只管子导通，换管时要先开后关，跟电压源逆变器的死区正好相反。
+* 每只管子串一只二极管，用来挡反向电压。普通逆变器从 400 V 直流得不到 400 V 线电压（峰值 566 V），这里可以。
+* The inductor current always needs a path, so one upper and one lower switch conduct at every instant and the next one turns on before the last one turns off,
+* the opposite of dead time. The series diodes block reverse voltage. An ordinary inverter cannot make 400 V line to line (566 V peak) from 400 Vdc; this one can.
+*
+* 跑法 / run: ohmseek examples/inverter/current_source.cir --ctl examples/inverter/current_source.c --tend 0.1 --trace 0.085 0.0851 --out current_source.csv --html current_source.html
+
+V  Vin  vin n  400
+L  Ldc  vin p  4m
+GATE SAH ext
+GATE SBH ext
+GATE SCH ext
+GATE SAL ext
+GATE SBL ext
+GATE SCL ext
+M  QA1  p ua   gate=SAH ron=30m vf=1.0 rd=10m
+D  DA1  ua a   vf=0.9 ron=10m
+D  DA2  a wa   vf=0.9 ron=10m
+M  QA2  wa n   gate=SAL ron=30m vf=1.0 rd=10m
+M  QB1  p ub   gate=SBH ron=30m vf=1.0 rd=10m
+D  DB1  ub b   vf=0.9 ron=10m
+D  DB2  b wb   vf=0.9 ron=10m
+M  QB2  wb n   gate=SBL ron=30m vf=1.0 rd=10m
+M  QC1  p uc   gate=SCH ron=30m vf=1.0 rd=10m
+D  DC1  uc c   vf=0.9 ron=10m
+D  DC2  c wc   vf=0.9 ron=10m
+M  QC2  wc n   gate=SCL ron=30m vf=1.0 rd=10m
+C  Ca   a 0    20u
+C  Cb   b 0    20u
+C  Cc   c 0    20u
+R  RA   a 0    15.87
+R  RB   b 0    15.87
+R  RC   c 0    15.87
+.probe Vin = v(vin,n)
+.probe va = v(a)
+.probe vb = v(b)
+.probe vc = v(c)
+.probe Idc = i(Ldc)
+.probe vpn = v(p,n)
+.period 33.3333u

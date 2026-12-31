@@ -1,0 +1,75 @@
+# 电路图布局：只存位置和走线，连接关系以同名 .cir 为准（格式见 src/layout.rs）
+at Vin 2 17 v
+wire vin 2,15 2,0 8,0 14,0 20,0 20,2
+wire 0 2,19 2,34 8,34 14,34 20,34 20,32
+at Q1 8 4 v
+at Q2 8 30 v
+at Lra 27 8 h
+at Ta 47 10 v
+wire vin 8,0 8,2
+wire 0 8,32 8,34
+wire sa 8,6 8,8 8,28
+wire sa 8,8 25,8
+at Cra 32 8 h
+at Lma 37 10 v
+wire xa 29,8 30,8
+wire pa 34,8 37,8 45,8
+wire n1 37,12 43,12
+wire n1 43,12 45,12
+wire n2 49,11.5 51,11.5
+wire ta 49,8.5 55,8.5
+wire ta 55,6 55,8.5 55,28
+at D1 55 4 -v
+at D2 55 30 -v
+wire vo 55,2 55,0
+wire 0 55,32 55,34
+at Q3 14 4 v
+at Q4 14 30 v
+at Lrb 27 15 h
+at Tb 47 17 v
+wire vin 14,0 14,2
+wire 0 14,32 14,34
+wire sb 14,6 14,15 14,28
+wire sb 14,15 25,15
+at Crb 32 15 h
+at Lmb 37 17 v
+wire xb 29,15 30,15
+wire pb 34,15 37,15 45,15
+wire n1 37,19 43,19
+wire n1 43,19 45,19
+wire n2 49,18.5 51,18.5
+wire n1 43,12 43,19
+wire n2 51,11.5 51,18.5
+wire tb 49,15.5 61,15.5
+wire tb 61,6 61,15.5 61,28
+at D3 61 4 -v
+at D4 61 30 -v
+wire vo 61,2 61,0
+wire 0 61,32 61,34
+at Q5 20 4 v
+at Q6 20 30 v
+at Lrc 27 22 h
+at Tc 47 24 v
+wire sc 20,6 20,22 20,28
+wire sc 20,22 25,22
+at Crc 32 22 h
+at Lmc 37 24 v
+wire xc 29,22 30,22
+wire pc 34,22 37,22 45,22
+wire n1 37,26 43,26
+wire n1 43,26 45,26
+wire n2 49,25.5 51,25.5
+wire n1 43,19 43,26
+wire n2 51,18.5 51,25.5
+wire tc 49,22.5 67,22.5
+wire tc 67,6 67,22.5 67,28
+at D5 67 4 -v
+at D6 67 30 -v
+wire vo 67,2 67,0
+wire 0 67,32 67,34
+at Co 74 17 v
+at RL 80 17 v
+wire vo 55,0 61,0 67,0 74,0 80,0 80,15
+wire vo 74,0 74,15
+wire 0 55,34 61,34 67,34 74,34 80,34 80,19
+wire 0 74,19 74,34

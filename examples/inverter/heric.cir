@@ -1,0 +1,30 @@
+* HERIC 单相并网逆变器 400 V → 230 Vac / 3 kW，20 kHz：续流时电流走交流侧旁路 Q5、Q6，直流侧完全断开，共模电压不跳，适合不带变压器的光伏逆变
+* HERIC single-phase grid-tied inverter, 400 V to 230 Vac / 3 kW, 20 kHz: the current freewheels through the ac bypass Q5, Q6 while the dc side is disconnected, so the common-mode voltage does not jump, which suits transformerless solar inverters
+*
+* 光伏板对地有很大的寄生电容，共模电压 Vcm 一跳就有漏电流。普通全桥单极性调制时 Vcm 每个开关周期都跳，这里一直停在母线的一半。
+* Solar panels have a large capacitance to earth, so every jump of the common-mode voltage Vcm drives a leakage current. In a plain full bridge with unipolar
+* modulation Vcm jumps in every switching period; here it stays at half the bus voltage.
+*
+* 跑法 / run: ohmseek examples/inverter/heric.cir --ctl examples/inverter/heric.c --tend 0.1 --trace 0.085 0.0852 --out heric.csv --html heric.html
+
+V  Vin  vin 0 400
+GATE GP ext
+GATE GN ext
+GATE BP ext
+GATE BN ext
+M  Q1   vin a  gate=GP ron=40m vf=0.8 rd=20m coss=200p
+M  Q2   a 0    gate=GN ron=40m vf=0.8 rd=20m coss=200p
+M  Q3   vin b  gate=GN ron=40m vf=0.8 rd=20m coss=200p
+M  Q4   b 0    gate=GP ron=40m vf=0.8 rd=20m coss=200p
+M  Q5   a x    gate=BN ron=30m vf=0.8 rd=20m
+M  Q6   b x    gate=BP ron=30m vf=0.8 rd=20m
+L  L1   a g    1m
+L  L2   n b    1m
+V  Vgrid g n   0 amp=325.27 f=50
+.probe Vdc = v(vin)
+.probe Vab = v(a,b)
+.probe Vcm = 0.5*v(a) + 0.5*v(b)
+.probe Vg = v(g,n)
+.probe iL = i(L1)
+.ic v(a)=200 v(b)=200 v(g)=200
+.period 50u

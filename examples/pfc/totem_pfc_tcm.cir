@@ -1,0 +1,35 @@
+* 临界模式图腾柱 PFC 220 Vac → 400 V / 300 W：每个周期都等电感电流稍微倒流再换管，快管零电压开通，频率随输入电压在变
+* Totem-pole PFC in critical conduction, 220 Vac to 400 V / 300 W: every period waits until the inductor current has reversed slightly, so the fast switches turn on at zero voltage; the frequency varies over the line cycle
+*
+* 倒流的电流给管子的结电容放电，死区里开关节点自己荡到位，管子开通时两端已经没有电压。氮化镓图腾柱常用这种办法跑高频。
+* 慢桥臂 Q3、Q4 按电网正负半周换，电流要能倒流，所以不能用二极管。
+* The reversed current discharges the switch capacitances, so the switching node swings over by itself during the dead time. GaN totem-pole stages use this to run at high frequency.
+* The slow leg Q3, Q4 follows the line polarity. It cannot be a pair of diodes, because the current must be able to reverse.
+*
+* 跑法 / run: ohmseek examples/pfc/totem_pfc_tcm.cir --ctl examples/pfc/totem_pfc_tcm.c --tend 0.1 --trace 85m 85.05m --out totem_pfc_tcm.csv --html totem_pfc_tcm.html
+
+V  Vac  l n 0 amp=311.13 f=50
+L  L1   l sw 180u
+GATE GH ext
+GATE GL ext
+GATE GN ext
+GATE GP ext
+M  Q1   bus sw gate=GH ron=100m vf=1.8 rd=50m coss=100p
+M  Q2   sw 0   gate=GL ron=100m vf=1.8 rd=50m coss=100p
+M  Q3   bus n  gate=GN ron=40m vf=0.8 rd=20m
+M  Q4   n 0    gate=GP ron=40m vf=0.8 rd=20m
+C  Cn   n 0    1n
+R  ESR  bus c  100m
+C  Cbus c 0    220u
+R  RL   bus 0  533.3
+E  Em   x 0    i(L1)
+R  Rm   x y    1k
+C  Cm   y 0    100n
+.probe vac = v(l,n)
+.probe iL = i(L1)
+.probe iLneg = -1*i(L1)
+.probe iavg = v(y)
+.probe Vbus = v(bus)
+.probe Vsw = v(sw)
+.ic v(c)=400 v(bus)=400
+.period 10u

@@ -147,6 +147,53 @@ const CASES: &[(&str, &str, &str, &str, f64, f64, f64)] = &[
     ("inverter/hvdc_mmc", "--ctl examples/inverter/hvdc_mmc.c --tend 0.26 --trace 0.24 0.241", "ia1", "rms", 577.3478515505593, 0.02, 0.22), // P/(3*Vph)
     ("inverter/hvdc_mmc", "--ctl examples/inverter/hvdc_mmc.c --tend 0.26 --trace 0.24 0.241", "ea1:ia1", "pf", -1.0, 0.01, 0.22), // -1
     ("inverter/hvdc_mmc", "--ctl examples/inverter/hvdc_mmc.c --tend 0.26 --trace 0.24 0.241", "VcA11", "avg", 100000.0, 0.02, 0.22), // Vdc/2
+    ("dcdc/four_switch_buck_boost", "--ctl examples/dcdc/four_switch_buck_boost.c --tend 24m --trace 17.45m 17.47m", "Vo", "avg", 20.0, 0.002, 0.014), // Vref
+    ("dcdc/four_switch_buck_boost", "--ctl examples/dcdc/four_switch_buck_boost.c --tend 24m --trace 17.45m 17.47m", "Vo", "max", 20.0, 0.02, 0.0), // Vref
+    ("dcdc/four_switch_buck_boost", "--ctl examples/dcdc/four_switch_buck_boost.c --tend 24m --trace 17.45m 17.47m", "iL", "max", 6.382978723404256, 0.04, 0.014), // Vo*Io/(0.94*Vin_min)
+    ("dcdc/buck_cot", "--ctl examples/dcdc/buck_cot.c --tend 3m --trace 1.49m 1.52m", "Vf", "avg", 1.2, 0.003, 0.001), // Vref
+    ("dcdc/buck_cot", "--ctl examples/dcdc/buck_cot.c --tend 3m --trace 1.49m 1.52m", "Vf", "max", 1.2, 0.015, 0.0), // Vref
+    ("dcdc/buck_cot", "--ctl examples/dcdc/buck_cot.c --tend 3m --trace 1.49m 1.52m", "fsw", "avg", 500.0, 0.04, 0.0026), // FN
+    ("dcdc/active_clamp_forward", "--ctl examples/dcdc/active_clamp_forward.c --tend 3m --trace 2.9m 2.912m", "Vo", "avg", 5.0, 0.003, 0.0026), // Vref
+    ("dcdc/active_clamp_forward", "--ctl examples/dcdc/active_clamp_forward.c --tend 3m --trace 2.9m 2.912m", "Vo", "max", 5.0, 0.03, 0.0), // Vref
+    ("dcdc/active_clamp_forward", "--ctl examples/dcdc/active_clamp_forward.c --tend 3m --trace 2.9m 2.912m", "Vcc", "avg", 82.28571428571429, 0.04, 0.0026), // Vin/(1 - N*Vo/Vin)
+    ("dcdc/llc_isop", "--pss --record 3", "Vo", "avg", 47.5, 0.02, 0.0), // Vin/4*Ns/Np - Vf
+    ("dcdc/llc_isop", "--pss --record 3", "Vi1", "avg", 400.0, 0.02, 0.0), // Vin/2
+    ("dcdc/llc_three_phase", "--pss --record 3", "Vo", "avg", 47.97959183673469, 0.02, 0.0), // Vin*Ns/Np - 2*Vf
+    ("dcdc/llc_three_phase", "--pss --record 3", "Irect", "avg", 62.5, 0.02, 0.0), // Vo/RL
+    ("dcdc/dab_three_phase", "--pss --record 3", "Io", "avg", 25.318287037037038, 0.03, 0.0), // n*Vin/(w*Lk)*phi*(2/3 - phi/(2*pi))
+    ("pfc/totem_pfc_tcm", "--ctl examples/pfc/totem_pfc_tcm.c --tend 0.1 --trace 85m 85.05m", "Vbus", "avg", 400.0, 0.01, 0.06), // Vref
+    ("pfc/totem_pfc_tcm", "--ctl examples/pfc/totem_pfc_tcm.c --tend 0.1 --trace 85m 85.05m", "iavg", "rms", 1.3636363636363635, 0.04, 0.06), // Po/Vac
+    ("pfc/totem_pfc_tcm", "--ctl examples/pfc/totem_pfc_tcm.c --tend 0.1 --trace 85m 85.05m", "vac:iavg", "pf", 1.0, 0.01, 0.06), // 1
+    ("dcdc/llc_charge_control", "--ctl examples/dcdc/llc_charge_control.c --tend 2.5m --trace 0.98m 1.06m", "Vo", "avg", 24.0, 0.003, 0.0015), // Vref
+    ("dcdc/llc_charge_control", "--ctl examples/dcdc/llc_charge_control.c --tend 2.5m --trace 0.98m 1.06m", "Vo", "max", 24.0, 0.02, 0.0), // Vref
+    ("dcdc/llc_charge_control", "--ctl examples/dcdc/llc_charge_control.c --tend 2.5m --trace 0.98m 1.06m", "Io", "avg", 20.0, 0.01, 0.0015), // Vref/(RL||RL2)
+    ("dcdc/llc_morphing", "--ctl examples/dcdc/llc_morphing.c --tend 50m --trace 25m 25.03m", "Vo", "avg", 48.0, 0.003, 0.02), // Vref
+    ("dcdc/llc_morphing", "--ctl examples/dcdc/llc_morphing.c --tend 50m --trace 25m 25.03m", "Vo", "max", 48.0, 0.02, 0.02), // Vref
+    ("dcdc/llc_morphing", "--ctl examples/dcdc/llc_morphing.c --tend 50m --trace 25m 25.03m", "g", "max", 0.8818181818181818, 0.05, 0.02), // N*(Vo + Vf)/Vin_min
+    ("dcdc/buck_llc", "--ctl examples/dcdc/buck_llc.c --tend 25m --trace 17.5m 17.52m", "Vo", "avg", 12.0, 0.003, 0.015), // Vref
+    ("dcdc/buck_llc", "--ctl examples/dcdc/buck_llc.c --tend 25m --trace 17.5m 17.52m", "Vo", "max", 12.0, 0.02, 0.0), // Vref
+    ("dcdc/buck_llc", "--ctl examples/dcdc/buck_llc.c --tend 25m --trace 17.5m 17.52m", "Vb", "avg", 31.0, 0.03, 0.015), // 2*Np/Ns*(Vo + Vf)
+    ("inverter/anpc_leg", "--ctl examples/inverter/anpc_leg.c --tend 0.1 --trace 0.085 0.0851", "Vo", "rms", 229.4, 0.01, 0.06), // Vpk/sqrt(2) - Ron
+    ("inverter/anpc_leg", "--ctl examples/inverter/anpc_leg.c --tend 0.1 --trace 0.085 0.0851", "iL", "rms", 21.73913043478261, 0.02, 0.06), // Vo/RL
+    ("inverter/heric", "--ctl examples/inverter/heric.c --tend 0.1 --trace 0.085 0.0852", "iL", "rms", 13.043478260869565, 0.015, 0.06), // P/Vg
+    ("inverter/heric", "--ctl examples/inverter/heric.c --tend 0.1 --trace 0.085 0.0852", "Vg:iL", "pf", 1.0, 0.003, 0.06), // 1
+    ("inverter/heric", "--ctl examples/inverter/heric.c --tend 0.1 --trace 0.085 0.0852", "Vcm", "avg", 200.0, 0.01, 0.06), // Vin/2
+    ("inverter/heric", "--ctl examples/inverter/heric.c --tend 0.1 --trace 0.085 0.0852", "Vcm", "max", 200.0, 0.03, 0.06), // Vin/2
+    ("inverter/lcl_active_damping", "--ctl examples/inverter/lcl_active_damping.c --tend 0.12 --trace 59.5m 63m", "ig", "rms", 17.391304347826086, 0.015, 0.08), // P/Vg
+    ("inverter/lcl_active_damping", "--ctl examples/inverter/lcl_active_damping.c --tend 0.12 --trace 59.5m 63m", "Vg:ig", "pf", 1.0, 0.005, 0.08), // 1
+    ("rectifier/vienna_occ", "--ctl examples/rectifier/vienna_occ.c --tend 0.16 --trace 0.145 0.1451", "Vdc", "avg", 750.0, 0.005, 0.12), // Vref
+    ("rectifier/vienna_occ", "--ctl examples/rectifier/vienna_occ.c --tend 0.16 --trace 0.145 0.1451", "Vc1", "avg", 375.0, 0.01, 0.12), // Vref/2
+    ("rectifier/vienna_occ", "--ctl examples/rectifier/vienna_occ.c --tend 0.16 --trace 0.145 0.1451", "ea:ia", "pf", 1.0, 0.01, 0.12), // 1
+    ("inverter/current_source", "--ctl examples/inverter/current_source.c --tend 0.1 --trace 0.085 0.0851", "va", "rms", 230.0, 0.01, 0.06), // Vref
+    ("inverter/current_source", "--ctl examples/inverter/current_source.c --tend 0.1 --trace 0.085 0.0851", "Idc", "avg", 25.23977788995457, 0.02, 0.06), // P/(Vin - 2Vf - 2*I*Ron)
+    ("dcdc/dab_isop", "--ctl examples/dcdc/dab_isop.c --tend 0.025 --trace 0.02 0.02004", "Vo", "avg", 400.0, 0.005, 0.02), // Vref
+    ("dcdc/dab_isop", "--ctl examples/dcdc/dab_isop.c --tend 0.025 --trace 0.02 0.02004", "V1", "avg", 750.0, 0.005, 0.02), // Vin/2
+    ("dcdc/dab_isop", "--ctl examples/dcdc/dab_isop.c --tend 0.025 --trace 0.02 0.02004", "V1", "max", 750.0, 0.06, 0.0), // Vin/2
+    ("inverter/dab_inverter", "--ctl examples/inverter/dab_inverter.c --tend 0.08 --trace 0.065 0.06504", "ig", "rms", 14.347826086956522, 0.03, 0.04), // P/Vg
+    ("inverter/dab_inverter", "--ctl examples/inverter/dab_inverter.c --tend 0.08 --trace 0.065 0.06504", "Vg:ig", "pf", 1.0, 0.01, 0.04), // 1
+    ("pfc/onboard_charger", "--ctl examples/pfc/onboard_charger.c --tend 0.12 --trace 0.105 0.10504", "Ibat", "avg", 18.0, 0.02, 0.08), // Iref
+    ("pfc/onboard_charger", "--ctl examples/pfc/onboard_charger.c --tend 0.12 --trace 0.105 0.10504", "Vbus", "avg", 400.0, 0.01, 0.08), // Vref
+    ("pfc/onboard_charger", "--ctl examples/pfc/onboard_charger.c --tend 0.12 --trace 0.105 0.10504", "Vac:iL", "pf", 1.0, 0.01, 0.08), // 1
 ];
 
 /// CSV 里两列：（t_s，name）

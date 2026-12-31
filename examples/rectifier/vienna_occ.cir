@@ -1,0 +1,44 @@
+* 单周期控制维也纳整流器 400 Vac → 750 V / 6 kW，60 kHz：不采电网电压、不用锁相环、没有电流环，三个比较器就让电流跟着电压走
+* Vienna rectifier with one-cycle control, 400 Vac to 750 V / 6 kW, 60 kHz: no grid-voltage sensing, no phase-locked loop and no current loop; three comparators make the currents follow the voltages
+*
+* 双环控制的维也纳见 vienna.cir，滞环控制的见 vienna_hysteresis.cir
+* See vienna.cir for cascaded control and vienna_hysteresis.cir for hysteresis control
+*
+* 跑法 / run: ohmseek examples/rectifier/vienna_occ.cir --ctl examples/rectifier/vienna_occ.c --tend 0.16 --trace 0.145 0.1451 --out vienna_occ.csv --html vienna_occ.html
+
+V  Va   a0 0 0 amp=326.6 f=50 ph=0
+L  La   a0 a   600u
+V  Vb   b0 0 0 amp=326.6 f=50 ph=-120
+L  Lb   b0 b   600u
+V  Vc   c0 0 0 amp=326.6 f=50 ph=120
+L  Lc   c0 c   600u
+GATE GA ext
+GATE GB ext
+GATE GC ext
+D  Da1  a bus  vf=0.9 ron=20m
+D  Da2  m a    vf=0.9 ron=20m
+M  Qa1  a xa   gate=GA ron=20m vf=0.8 rd=10m
+M  Qa2  mid xa gate=GA ron=20m vf=0.8 rd=10m
+D  Db1  b bus  vf=0.9 ron=20m
+D  Db2  m b    vf=0.9 ron=20m
+M  Qb1  b xb   gate=GB ron=20m vf=0.8 rd=10m
+M  Qb2  mid xb gate=GB ron=20m vf=0.8 rd=10m
+D  Dc1  c bus  vf=0.9 ron=20m
+D  Dc2  m c    vf=0.9 ron=20m
+M  Qc1  c xc   gate=GC ron=20m vf=0.8 rd=10m
+M  Qc2  mid xc gate=GC ron=20m vf=0.8 rd=10m
+C  C1   bus mid 680u
+C  C2   mid m  680u
+R  RL   bus m  93.75
+.probe ea = v(a0)
+.probe ia = i(La)
+.probe ib = i(Lb)
+.probe ic = i(Lc)
+.probe ina = -1*i(La)
+.probe inb = -1*i(Lb)
+.probe inc = -1*i(Lc)
+.probe Vc1 = v(bus,mid)
+.probe Vc2 = v(mid,m)
+.probe Vdc = v(bus,m)
+.period 16.6667u
+.ic v(bus)=375 v(m)=-375 v(mid)=0

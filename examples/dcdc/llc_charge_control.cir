@@ -1,0 +1,33 @@
+* 半桥 LLC 电荷控制 380 V → 24 V，1 ms 时负载从 5 A 跳到 20 A：比较器盯着谐振电容电压换管，每个周期送出多少电荷直接受控，负载跳变时恢复很快
+* Half-bridge LLC with charge control, 380 V to 24 V, load step from 5 A to 20 A at 1 ms: comparators on the resonant-capacitor voltage end each half cycle, so the charge per cycle is controlled directly and the output recovers quickly
+*
+* 直接调频率的 LLC 见 examples/llc_closed.cir
+* examples/llc_closed.cir shows an LLC whose loop sets the frequency directly
+*
+* 跑法 / run: ohmseek examples/dcdc/llc_charge_control.cir --ctl examples/dcdc/llc_charge_control.c --tend 2.5m --trace 0.98m 1.06m --out llc_charge_control.csv --html llc_charge_control.html
+
+V  Vin  vin 0 380
+GATE HS ext
+GATE LS ext
+M  Q1   vin sw gate=HS ron=80m vf=0.8 rd=20m coss=150p
+M  Q2   sw 0   gate=LS ron=80m vf=0.8 rd=20m coss=150p
+L  Lr   sw a   60u
+L  Lm   a b    300u
+C  Cr   b 0    42.2n
+K  T    15:2:2  a b  s1 0  0 s2
+D  D1   s1 vo  vf=0.5 ron=1m
+D  D2   s2 vo  vf=0.5 ron=1m
+R  ESR  vo c   1m
+C  Co   c 0    1000u
+R  RL   vo 0   4.8
+GATE STEP period=100m on=1m off=100m
+S  S1   vo ls  gate=STEP ron=1m
+R  RL2  ls 0   1.6
+.probe Vo = v(vo)
+.probe vCr = v(b)
+.probe iLr = i(Lr)
+.probe Vsw = v(sw)
+.probe Is = i(D1) + i(D2)
+.probe Io = i(RL) + i(RL2)
+.ic v(vo)=24 v(c)=24 v(a)=190 v(b)=190
+.period 10u

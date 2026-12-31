@@ -1,0 +1,49 @@
+* 三相 LLC 400 V → 48 V / 3 kW，100 kHz，三个半桥错开 120 度、中点悬空：输出纹波是 600 kHz，输出电容可以很小
+* Three-phase LLC, 400 V to 48 V / 3 kW, 100 kHz, three half bridges 120 degrees apart with floating star points: the output ripple is at 600 kHz, so a small output capacitor is enough
+*
+* 中点不接出来，三相电流之和必然为零，谐振参数有偏差时各相电流也比较均匀。
+* The star points are left open, so the three currents always add up to zero, which also helps them share when the tank values differ.
+*
+* 跑法 / run: ohmseek examples/dcdc/llc_three_phase.cir --pss --record 3 --out llc_three_phase.csv --html llc_three_phase.html
+
+V  Vin  vin 0 400
+GATE GAH period=10u on=0.15u off=5u
+GATE GAL period=10u on=5.15u off=10u
+GATE GBH period=10u on=3.4833u off=8.3333u
+GATE GBL period=10u on=8.4833u off=3.3333u
+GATE GCH period=10u on=6.8167u off=1.6667u
+GATE GCL period=10u on=1.8167u off=6.6667u
+M  Q1   vin sa  gate=GAH ron=30m vf=0.8 rd=10m coss=300p
+M  Q2   sa 0  gate=GAL ron=30m vf=0.8 rd=10m coss=300p
+M  Q3   vin sb  gate=GBH ron=30m vf=0.8 rd=10m coss=300p
+M  Q4   sb 0  gate=GBL ron=30m vf=0.8 rd=10m coss=300p
+M  Q5   vin sc  gate=GCH ron=30m vf=0.8 rd=10m coss=300p
+M  Q6   sc 0  gate=GCL ron=30m vf=0.8 rd=10m coss=300p
+L  Lra  sa xa   18u
+C  Cra  xa pa   140.7n
+L  Lma  pa n1   90u
+K  Ta   49:6   pa n1  ta n2
+L  Lrb  sb xb   18u
+C  Crb  xb pb   140.7n
+L  Lmb  pb n1   90u
+K  Tb   49:6   pb n1  tb n2
+L  Lrc  sc xc   18u
+C  Crc  xc pc   140.7n
+L  Lmc  pc n1   90u
+K  Tc   49:6   pc n1  tc n2
+D  D1   ta vo   vf=0.5 ron=1m
+D  D2   0 ta    vf=0.5 ron=1m
+D  D3   tb vo   vf=0.5 ron=1m
+D  D4   0 tb    vf=0.5 ron=1m
+D  D5   tc vo   vf=0.5 ron=1m
+D  D6   0 tc    vf=0.5 ron=1m
+C  Co   vo 0   47u
+R  RL   vo 0   0.768
+.probe iLra = i(Lra)
+.probe iLrb = i(Lrb)
+.probe iLrc = i(Lrc)
+.probe Irect = i(D1) + i(D3) + i(D5)
+.probe iCo = i(Co)
+.probe Vo = v(vo)
+.ic v(vo)=48
+.period 10u

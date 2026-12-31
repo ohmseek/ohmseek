@@ -1,0 +1,34 @@
+* 三电平逆变桥臂经 LCL 滤波并网 ±400 V → 230 Vac / 4 kW，40 kHz，电容电流反馈有源阻尼：60 ms 时把阻尼关掉 1.5 ms，LCL 谐振马上涨起来，恢复后很快消失
+* Three-level leg tied to the grid through an LCL filter, +/-400 V to 230 Vac / 4 kW, 40 kHz, active damping by capacitor-current feedback: damping is switched off for 1.5 ms at 60 ms, the LCL resonance builds up at once, and it dies out when damping returns
+*
+* LCL 滤波器比单个电感小得多，但在 4.8 kHz 有一个几乎没有阻尼的谐振。串电阻能压住它，却一直在发热；
+* 这里用控制来压：把电容电流乘一个系数，从桥臂电压里减掉，效果相当于并了一只不发热的电阻。
+* An LCL filter is much smaller than a single inductor, but it has an almost undamped resonance, here at 4.8 kHz. A series resistor would damp it at the cost of permanent loss.
+* Here the control does it: the capacitor current times a gain is subtracted from the leg voltage, which acts like a resistor that dissipates nothing.
+*
+* 跑法 / run: ohmseek examples/inverter/lcl_active_damping.cir --ctl examples/inverter/lcl_active_damping.c --tend 0.12 --trace 59.5m 63m --out lcl_active_damping.csv --html lcl_active_damping.html
+
+V  V1   p 0    400
+V  V2   0 m    400
+GATE G1 ext
+GATE G2 ext
+GATE G3 ext
+GATE G4 ext
+M  Q1   p a    gate=G1 ron=30m vf=0.8 rd=20m
+M  Q2   a o    gate=G2 ron=30m vf=0.8 rd=20m
+M  Q3   o b    gate=G3 ron=30m vf=0.8 rd=20m
+M  Q4   b m    gate=G4 ron=30m vf=0.8 rd=20m
+D  D5   0 a    vf=0.8 ron=10m
+D  D6   b 0    vf=0.8 ron=10m
+L  L1   o c    1m
+C  Cf   c 0    4.7u
+L  L2   c g    300u
+V  Vgrid g 0   0 amp=325.27 f=50
+.probe V1 = v(p)
+.probe Vg = v(g)
+.probe ig = i(L2)
+.probe iC = i(Cf)
+.probe iL1 = i(L1)
+.probe Vleg = v(o)
+.probe Vc = v(c)
+.period 25u

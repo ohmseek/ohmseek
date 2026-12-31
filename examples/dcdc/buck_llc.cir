@@ -1,0 +1,34 @@
+* Buck + LLC 两级 36~72 V → 12 V / 300 W，都跑 200 kHz：Buck 负责稳压，LLC 固定在谐振点只管隔离和降压，输入大幅摆动时输出不动
+* Two-stage buck + LLC, 36 V to 72 V in, 12 V / 300 W out, both at 200 kHz: the buck regulates, while the LLC stays at resonance and only isolates and steps down; the output holds while the input swings widely
+*
+* LLC 一直在谐振点，变比固定，可以把漏感直接当谐振电感用，效率也最高。电压环采的是最后的 12 V，两级之间的压降一起被修正。
+* At resonance the LLC has a fixed ratio, works at its best efficiency and can use the leakage inductance as its resonant inductor. The voltage loop senses the
+* final 12 V, so the drops of both stages are corrected together.
+*
+* 跑法 / run: ohmseek examples/dcdc/buck_llc.cir --ctl examples/dcdc/buck_llc.c --tend 25m --trace 17.5m 17.52m --out buck_llc.csv --html buck_llc.html
+
+V  Vin  vin 0 54 amp=18 f=100
+GATE G1 ext
+GATE G2 ext
+GATE G3 ext
+GATE G4 ext
+M  Q1   vin sw gate=G1 ron=5m vf=0.7 rd=5m
+M  Q2   sw 0   gate=G2 ron=5m vf=0.7 rd=5m
+L  L1   sw vb  6.8u
+C  Cb   vb 0   100u
+M  Q3   vb h   gate=G3 ron=3m vf=0.7 rd=3m
+M  Q4   h 0    gate=G4 ron=3m vf=0.7 rd=3m
+L  Lr   h a    0.2u
+L  Lm   a b    5u
+C  Cr   b 0    3.17u
+K  T    5:4:4  a b  s1 0  0 s2
+D  D1   s1 vo  vf=0.4 ron=1m
+D  D2   s2 vo  vf=0.4 ron=1m
+C  Co   vo 0   1000u
+R  RL   vo 0   0.48
+.probe Vin = v(vin)
+.probe iL = i(L1)
+.probe Vb = v(vb)
+.probe Vo = v(vo)
+.probe iLr = i(Lr)
+.period 5u

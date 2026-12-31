@@ -1,0 +1,37 @@
+* 宽输入 LLC 220~340 V → 48 V / 500 W，频率固定在谐振点 100 kHz：只调第二个桥臂的占空比，从半桥连续变到全桥，增益就从 0.5 变到 1
+* Wide-input LLC, 220 V to 340 V in, 48 V / 500 W out, at a fixed 100 kHz (resonance): only the duty of the second leg changes, which turns a half bridge gradually into a full bridge and moves the gain from 0.5 to 1
+*
+* 占空比为 0 时 Q4 一直导通，就是半桥；为 50 % 时是全桥。谐振电容自动承担两个桥臂电压之差的直流部分。
+* 只调频率的 LLC 要覆盖这么宽的输入，励磁电感得做小，环流损耗大；这里频率不动，变压器和电感都好设计。
+* At zero duty Q4 stays on and the circuit is a half bridge; at 50 % it is a full bridge. The resonant capacitor takes up the dc difference between the legs.
+* An LLC that covers this range by frequency alone needs a small magnetizing inductance and has more circulating current. Here the frequency is fixed, which makes the magnetics easier to design.
+*
+* 跑法 / run: ohmseek examples/dcdc/llc_morphing.cir --ctl examples/dcdc/llc_morphing.c --tend 50m --trace 25m 25.03m --out llc_morphing.csv --html llc_morphing.html
+
+V  Vin  vin 0 280 amp=60 f=50
+GATE AH ext
+GATE AL ext
+GATE BH ext
+GATE BL ext
+M  Q1   vin a  gate=AH ron=50m vf=0.8 rd=20m coss=150p
+M  Q2   a 0    gate=AL ron=50m vf=0.8 rd=20m coss=150p
+M  Q3   vin b  gate=BH ron=50m vf=0.8 rd=20m coss=150p
+M  Q4   b 0    gate=BL ron=50m vf=0.8 rd=20m coss=150p
+L  Lr   a x    40u
+C  Cr   x p    63.3n
+L  Lm   p b    200u
+K  T    4:1:1  p b  s1 0  0 s2
+D  D1   s1 vo  vf=0.5 ron=2m
+D  D2   s2 vo  vf=0.5 ron=2m
+C  Co   vo 0   470u
+R  RL   vo 0   4.608
+R  Rf   vo fb  1k
+C  Cf   fb 0   10n
+.probe Vin = v(vin)
+.probe Vfb = v(fb)
+.probe Vo = v(vo)
+.probe iLr = i(Lr)
+.probe Vab = v(a,b)
+.probe vCr = v(x,p)
+.ic v(vo)=48 v(fb)=48 v(x)=140 v(p)=0
+.period 10u

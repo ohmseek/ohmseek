@@ -1,0 +1,40 @@
+* 单级隔离逆变 400 V → 230 Vac / 3.3 kW，100 kHz：一个双有源桥直接连电网，交流侧用双向开关，中间没有直流母线和大电容
+* Single-stage isolated inverter, 400 V to 230 Vac / 3.3 kW, 100 kHz: one dual active bridge connects straight to the grid through bidirectional switches, without a dc link or bulk capacitor in between
+*
+* 传到交流侧的电流只由移相角决定，跟电网电压无关，所以让移相角按正弦变，电流就是正弦。
+* 代价：电网功率每秒脉动 100 次，中间没有大电容吸收，直流侧的电流也跟着脉动。把移相角反过来就是单级充电机。
+* The current delivered to the ac side depends only on the phase shift, not on the grid voltage, so a sinusoidal phase-shift profile gives a sinusoidal current.
+* The price: grid power pulsates at 100 Hz, nothing in between stores it, and the dc current pulsates as well. With the phase shift reversed this is a single-stage charger.
+*
+* 跑法 / run: ohmseek examples/inverter/dab_inverter.cir --ctl examples/inverter/dab_inverter.c --tend 0.08 --trace 0.065 0.06504 --out dab_inverter.csv --html dab_inverter.html
+
+V  Vin  vin 0  400
+GATE PA ext
+GATE PB ext
+GATE UA ext
+GATE UB ext
+GATE LA ext
+GATE LB ext
+M  Q1   vin a  gate=PA ron=25m vf=1.5 rd=10m
+M  Q2   a 0    gate=PB ron=25m vf=1.5 rd=10m
+M  Q3   vin b  gate=PB ron=25m vf=1.5 rd=10m
+M  Q4   b 0    gate=PA ron=25m vf=1.5 rd=10m
+L  Lk   a x    20u
+K  T    2:1    x b  sw y
+M  S1   ac k1  gate=UA ron=10m vf=1.5 rd=5m
+M  S2   sw k1  gate=UB ron=10m vf=1.5 rd=5m
+M  S3   sw k2  gate=LA ron=10m vf=1.5 rd=5m
+M  S4   0 k2   gate=LB ron=10m vf=1.5 rd=5m
+C  C1   ac y   10u
+C  C2   y 0    10u
+L  Lg   ac g   100u
+R  Rd   ac g   10
+V  Vgrid g 0   0 amp=325.27 f=50
+.probe Vg = v(g)
+.probe ig = -1*i(Vgrid)
+.probe Vdc = v(vin)
+.probe Idc = -1*i(Vin)
+.probe iLk = i(Lk)
+.probe Vpri = v(a,b)
+.probe Vsec = v(sw,y)
+.period 10u

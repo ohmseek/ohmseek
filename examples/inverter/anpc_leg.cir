@@ -1,0 +1,34 @@
+* 有源中点钳位三电平桥臂（ANPC）±375 V → 230 Vac / 5 kW，40 kHz：只有 Q2、Q3 高频开关，其余四只管子每半个工频周期才换一次
+* Active neutral-point-clamped (ANPC) three-level leg, +/-375 V to 230 Vac / 5 kW, 40 kHz: only Q2 and Q3 switch at high frequency, the other four change once per half line cycle
+*
+* 外侧四只管子按正负半周把 Q2、Q3 接到上半边或下半边母线，Q2、Q3 就当普通半桥用。
+* 所以只要两只碳化硅管，其余四只用便宜的 IGBT 或硅管就行。对照例程 npc_leg.cir。
+* The outer four switches connect Q2 and Q3 to the upper or the lower half of the bus, depending on the half cycle, and Q2 and Q3 then work as an ordinary half bridge.
+* Only two fast SiC switches are needed; the rest can be inexpensive IGBTs or silicon MOSFETs. Compare with npc_leg.cir.
+*
+* 跑法 / run: ohmseek examples/inverter/anpc_leg.cir --ctl examples/inverter/anpc_leg.c --tend 0.1 --trace 0.085 0.0851 --out anpc_leg.csv --html anpc_leg.html
+
+V  V1   p 0    375
+V  V2   0 m    375
+GATE G1 ext
+GATE G2 ext
+GATE G3 ext
+GATE G4 ext
+GATE G5 ext
+GATE G6 ext
+M  Q1   p a    gate=G1 ron=30m vf=0.9 rd=20m
+M  Q2   a o    gate=G2 ron=25m vf=1.5 rd=20m
+M  Q3   o b    gate=G3 ron=25m vf=1.5 rd=20m
+M  Q4   b m    gate=G4 ron=30m vf=0.9 rd=20m
+M  Q5   a 0    gate=G5 ron=30m vf=0.9 rd=20m
+M  Q6   0 b    gate=G6 ron=30m vf=0.9 rd=20m
+L  L1   o vo   500u
+C  Cf   vo 0   4.7u
+R  RL   vo 0   10.58
+.probe V1 = v(p)
+.probe Vleg = v(o)
+.probe Va = v(a)
+.probe Vb = v(b)
+.probe iL = i(L1)
+.probe Vo = v(vo)
+.period 25u

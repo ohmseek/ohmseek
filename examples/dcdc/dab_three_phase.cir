@@ -1,0 +1,53 @@
+* 三相双有源桥 750 V → 400 V / 10 kW，100 kHz：两侧各三个半桥，副边整体滞后 30 度，功率由移相角定
+* Three-phase dual active bridge, 750 V to 400 V / 10 kW, 100 kHz: three half bridges on each side, the secondary lags by 30 degrees and that angle sets the power
+*
+* 与单相 DAB 比，电感电流更接近正弦，两侧电容的纹波电流小很多，适合更大的功率。把副边改成超前，功率就反向。
+* Compared with the single-phase DAB the inductor currents are closer to sinusoidal and the capacitors on both sides see much less ripple current,
+* so it suits higher power. If the secondary leads instead, the power reverses.
+*
+* 跑法 / run: ohmseek examples/dcdc/dab_three_phase.cir --pss --record 3 --out dab_three_phase.csv --html dab_three_phase.html
+
+V  Vin  vin 0 750
+GATE GAH period=10u on=0.15u off=5u
+GATE GAL period=10u on=5.15u off=10u
+GATE GBH period=10u on=3.4833u off=8.3333u
+GATE GBL period=10u on=8.4833u off=3.3333u
+GATE GCH period=10u on=6.8167u off=1.6667u
+GATE GCL period=10u on=1.8167u off=6.6667u
+GATE HAH period=10u on=0.98333u off=5.8333u
+GATE HAL period=10u on=5.9833u off=0.83333u
+GATE HBH period=10u on=4.3167u off=9.1667u
+GATE HBL period=10u on=9.3167u off=4.1667u
+GATE HCH period=10u on=7.65u off=2.5u
+GATE HCL period=10u on=2.65u off=7.5u
+M  Q1   vin sa  gate=GAH ron=20m vf=1.5 rd=10m coss=200p
+M  Q2   sa 0  gate=GAL ron=20m vf=1.5 rd=10m coss=200p
+M  Q3   vin sb  gate=GBH ron=20m vf=1.5 rd=10m coss=200p
+M  Q4   sb 0  gate=GBL ron=20m vf=1.5 rd=10m coss=200p
+M  Q5   vin sc  gate=GCH ron=20m vf=1.5 rd=10m coss=200p
+M  Q6   sc 0  gate=GCL ron=20m vf=1.5 rd=10m coss=200p
+L  Lka  sa pa   27u
+L  Lma  pa n1   1m
+K  Ta   15:8   pa n1  ta n2
+L  Lkb  sb pb   27u
+L  Lmb  pb n1   1m
+K  Tb   15:8   pb n1  tb n2
+L  Lkc  sc pc   27u
+L  Lmc  pc n1   1m
+K  Tc   15:8   pc n1  tc n2
+M  S1   vo ta  gate=HAH ron=10m vf=1.5 rd=5m
+M  S2   ta 0  gate=HAL ron=10m vf=1.5 rd=5m
+M  S3   vo tb  gate=HBH ron=10m vf=1.5 rd=5m
+M  S4   tb 0  gate=HBL ron=10m vf=1.5 rd=5m
+M  S5   vo tc  gate=HCH ron=10m vf=1.5 rd=5m
+M  S6   tc 0  gate=HCL ron=10m vf=1.5 rd=5m
+C  Co   vo 0   100u
+R  RL   vo 0   15.8
+.probe iLa = i(Lka)
+.probe iLb = i(Lkb)
+.probe iLc = i(Lkc)
+.probe iCo = i(Co)
+.probe Io = i(RL)
+.probe Vo = v(vo)
+.ic v(vo)=400
+.period 10u

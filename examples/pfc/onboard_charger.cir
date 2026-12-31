@@ -1,0 +1,46 @@
+* 车载充电机整机 230 Vac → 350 V 电池 / 18 A，6.3 kW：图腾柱 PFC 稳住 400 V 母线，双有源桥隔离后恒流充电，都是 100 kHz
+* Complete on-board charger, 230 Vac to a 350 V battery at 18 A, 6.3 kW: a totem-pole PFC holds a 400 V bus and a dual active bridge charges the battery with constant current through isolation, both at 100 kHz
+*
+* 电网功率每秒脉动 100 次，由母线电容吸收，所以母线电压在 400 V 上下摆；充电电流的控制里除以了实时的母线电压，电池电流就几乎不受影响。
+* Grid power pulsates at 100 Hz and the bus capacitor absorbs it, so the bus swings around 400 V. The charging control divides by the actual bus voltage, so the battery current hardly shows it.
+*
+* 跑法 / run: ohmseek examples/pfc/onboard_charger.cir --ctl examples/pfc/onboard_charger.c --tend 0.12 --trace 0.105 0.10504 --out onboard_charger.csv --html onboard_charger.html
+
+V  Vac  l nn   0 amp=325.27 f=50
+L  L1   l sw   200u
+GATE HS ext
+GATE LS ext
+GATE SH ext
+GATE SL ext
+GATE PA ext
+GATE PB ext
+GATE SA ext
+GATE SB ext
+M  Q1   bus sw gate=HS ron=20m vf=1.5 rd=10m
+M  Q2   sw 0   gate=LS ron=20m vf=1.5 rd=10m
+M  Q3   bus nn gate=SH ron=15m vf=0.9 rd=5m
+M  Q4   nn 0   gate=SL ron=15m vf=0.9 rd=5m
+C  Cbus bus 0  1000u
+M  Q5   bus a  gate=PA ron=20m vf=1.5 rd=10m
+M  Q6   a 0    gate=PB ron=20m vf=1.5 rd=10m
+M  Q7   bus b  gate=PB ron=20m vf=1.5 rd=10m
+M  Q8   b 0    gate=PA ron=20m vf=1.5 rd=10m
+L  Lk   a x    20u
+K  T    1:1    x b  c d
+M  Q9   vb c   gate=SA ron=20m vf=1.5 rd=10m
+M  Q10  c 0    gate=SB ron=20m vf=1.5 rd=10m
+M  Q11  vb d   gate=SB ron=20m vf=1.5 rd=10m
+M  Q12  d 0    gate=SA ron=20m vf=1.5 rd=10m
+C  Co   vb 0   470u
+R  Rb   vb e   100m
+V  Vbat e 0    350
+.probe Vac = v(l,nn)
+.probe iL = i(L1)
+.probe Vbus = v(bus)
+.probe Ibat = i(Rb)
+.probe Vb = v(vb)
+.probe iLk = i(Lk)
+.probe Vpri = v(a,b)
+.probe Vsec = v(c,d)
+.ic v(bus)=400 v(vb)=350
+.period 10u

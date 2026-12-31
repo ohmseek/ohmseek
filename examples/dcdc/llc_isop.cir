@@ -1,0 +1,45 @@
+* 两个半桥 LLC 输入串联、输出并联 800 V → 48 V / 1 kW，100 kHz：两个模块的谐振电感差 10 %，输入电压仍然自己分得很均匀
+* Two half-bridge LLCs with inputs in series and outputs in parallel, 800 V to 48 V / 1 kW, 100 kHz: the resonant inductors differ by 10 %, yet the input voltage still shares evenly by itself
+*
+* 在谐振点附近，LLC 像一个变比固定的直流变压器。输出并在一起电压相同，两个模块的输入电压也就被拉到相同。
+* 每个模块只承受一半输入电压，可以用 650 V 的管子。两个模块错开四分之一周期，输出电容里的纹波小很多。
+* Near resonance an LLC acts like a dc transformer with a fixed ratio. The outputs are tied together, so the input voltages are pulled together too.
+* Each module sees half the input, so 650 V switches are enough. The modules run a quarter period apart, which reduces the ripple current in the output capacitor.
+*
+* 跑法 / run: ohmseek examples/dcdc/llc_isop.cir --pss --record 3 --out llc_isop.csv --html llc_isop.html
+
+V  Vin  vin 0 800
+C  Ci1  vin m  4.7u
+C  Ci2  m 0    4.7u
+GATE G1H period=10u on=0.15u off=5u
+GATE G1L period=10u on=5.15u off=10u
+GATE G2H period=10u on=2.65u off=7.5u
+GATE G2L period=10u on=7.65u off=2.5u
+M  Q11  vin sw1 gate=G1H ron=60m vf=0.8 rd=20m coss=150p
+M  Q12  sw1 m gate=G1L ron=60m vf=0.8 rd=20m coss=150p
+L  Lr1  sw1 a1  60u
+L  Lm1  a1 b1   300u
+C  Cr1  b1 m  42.2n
+K  T1   25:6:6  a1 b1  p1 0  0 q1
+D  D11  p1 vo  vf=0.5 ron=2m
+D  D12  q1 vo  vf=0.5 ron=2m
+M  Q21  m sw2 gate=G2H ron=60m vf=0.8 rd=20m coss=150p
+M  Q22  sw2 0 gate=G2L ron=60m vf=0.8 rd=20m coss=150p
+L  Lr2  sw2 a2  66u
+L  Lm2  a2 b2   300u
+C  Cr2  b2 0  42.2n
+K  T2   25:6:6  a2 b2  p2 0  0 q2
+D  D21  p2 vo  vf=0.5 ron=2m
+D  D22  q2 vo  vf=0.5 ron=2m
+C  Co   vo 0   220u
+R  RL   vo 0   2.304
+.probe Vi1 = v(vin,m)
+.probe Vi2 = v(m)
+.probe iLr1 = i(Lr1)
+.probe iLr2 = i(Lr2)
+.probe Is1 = i(D11) + i(D12)
+.probe Is2 = i(D21) + i(D22)
+.probe iCo = i(Co)
+.probe Vo = v(vo)
+.ic v(m)=400 v(vo)=48 v(b1)=600 v(a1)=600 v(b2)=200 v(a2)=200
+.period 10u
