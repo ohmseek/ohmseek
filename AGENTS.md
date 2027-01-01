@@ -9,17 +9,17 @@ The programs are `ohmseek` (any circuit, open loop or with control code in C), `
 ## Workflow
 
 1. Turn the request into a netlist and save it as a new `.cir` file. If the user did not give a value (inductance, dead time, load), choose a reasonable one and tell them what you chose.
-2. Run it with `--lang en` (or `zh`), `--out` and `--html`.
+2. Run it with `--lang en` (or `zh`) and `--out`. Do not add `--html` unless the user asks to see the waveforms: the page is for people, holds a second copy of the CSV, and fills the disk when you run many cases.
 3. Check the exit code: 0 is a normal finish, 2 is an error or a steady state that did not converge. The reason is on stderr, with the line number for netlist errors. Do not report numbers from a run that returned 2.
-4. Compute the requested numbers from the CSV, compare them with a hand estimate (duty ratio, volt-seconds, power balance), then report them. Give the user the path of the HTML page; it opens in a browser with a double click and shows the schematic and waveforms.
+4. Compute the requested numbers from the CSV, compare them with a hand estimate (duty ratio, volt-seconds, power balance), then report them. If the user wants to see the waveforms, run that one case again with `--html my.html` and give them the path; the page opens in a browser with a double click and shows the schematic and waveforms.
 
 Spell options exactly as written here: an unknown option is ignored, not reported.
 
 ## `ohmseek`: a netlist in, waveforms out
 
 ```
-ohmseek my.cir --pss --record 3 --out my.csv --html my.html --lang en
-ohmseek my.cir --tend 2m --from 1.5m --out my.csv --html my.html --lang en
+ohmseek my.cir --pss --record 3 --out my.csv --lang en
+ohmseek my.cir --tend 2m --from 1.5m --out my.csv --lang en
 ```
 
 | Option | Meaning |
@@ -30,7 +30,7 @@ ohmseek my.cir --tend 2m --from 1.5m --out my.csv --html my.html --lang en
 | `--tol`, `--maxit` | Steady-state tolerance (1e-9) and iteration limit (30) |
 | `--tend T`, `--from T0` | Without `--pss`: transient from the initial values to T, recorded from T0 on |
 | `--keep "iL Vo g(HS)"` | Record only these columns, written as in the CSV header; the rest are neither computed nor stored. The results do not change. Use it for long runs and circuits with many elements, where the full CSV is large. With `--ctl` it applies to `--trace` |
-| `--out`, `--html` | Output files (default `ohmseek_out.csv`, no page) |
+| `--out`, `--html` | Output files (default `ohmseek_out.csv`, no page). `--html` is only for a user who wants to look at the waveforms |
 
 ### Netlist example: synchronous buck, 12 V to about 4.8 V
 
@@ -101,7 +101,7 @@ CSV columns: `t_s`, `kind` (0 step, 1 just before an event, 2 just after it, 3 z
 The control code is an ordinary C file, compiled and run in the loop with the circuit; the algorithm part can go into a DSP project as is. It works for any topology: the C file names the signals it reads and the gates it drives. The bundled example is a half-bridge LLC with soft start, a voltage loop that sets the frequency, and a load step at 12 ms:
 
 ```
-ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --html llc_c.html --lang en
+ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --lang en
 ```
 
 | Option | Meaning |
@@ -257,7 +257,7 @@ OHMSEEK_EXPORT const ohmseek_var *ohmseek_ctl_vars(int *n) { *n = 2; return vars
 ```
 
 ```
-ohmseek buck_c.cir --ctl buck_c.c --tend 5m --out buck_c.csv --html buck_c.html --lang en
+ohmseek buck_c.cir --ctl buck_c.c --tend 5m --out buck_c.csv --lang en
 ```
 
 ## `totem_pfc`: the totem-pole PFC example
@@ -265,7 +265,7 @@ ohmseek buck_c.cir --ctl buck_c.c --tend 5m --out buck_c.csv --html buck_c.html 
 A 1 kW totem-pole PFC with a voltage loop and a current loop. Its C file uses version 1 of the interface, which is fixed to this circuit (inputs `vac`, `iL`, `Vbus`; one duty cycle for gates `HS` and `LS`), so it has its own program:
 
 ```
-totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html --lang en
+totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --lang en
 ```
 
 It takes the same `--trace` and `--cc`. **Always give `--ctl`**; `--ctl builtin` uses the copy inside the program. To tune the control, copy `examples/totem_pfc.c`, edit the copy and pass it with `--ctl`. The PF and THD line at the end assumes a 50 Hz input. For any other circuit use `ohmseek --ctl`.
