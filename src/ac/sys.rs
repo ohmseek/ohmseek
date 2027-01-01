@@ -367,11 +367,13 @@ impl<'c> Sys<'c> {
             return Ok(());
         }
         let save = self.sim.s.clone();
-        let (bits0, ev0) = (save.bits, self.sim.stats.diode_events);
+        // 事件计数含非线性电容换段（换段后又换回来时 bits 相同，但段内积分已不是同一个 A）
+        let evs = |s: &crate::sim::Stats| s.diode_events + s.cap_events;
+        let (bits0, ev0) = (save.bits, evs(&self.sim.stats));
         let ya = self.out_vals();
         let v = self.seg_integral(b - a);
         self.sim.run_until_tk(b)?;
-        if self.sim.stats.diode_events == ev0 && self.sim.s.bits == bits0 {
+        if evs(&self.sim.stats) == ev0 && self.sim.s.bits == bits0 {
             for (s, x) in acc.iter_mut().zip(v) {
                 *s += x;
             }

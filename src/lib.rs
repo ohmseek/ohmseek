@@ -18,6 +18,7 @@ pub mod dmat;
 pub mod guard;
 pub mod html;
 pub mod layout;
+pub mod nlcap;
 pub mod numfmt;
 pub mod pwm;
 pub mod sim;

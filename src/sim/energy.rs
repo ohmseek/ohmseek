@@ -26,8 +26,8 @@ pub(super) struct ETerm {
 pub(super) struct Energy {
     exprs: Vec<Vec<(usize, f64)>>,
     terms: Vec<ETerm>,
-    /// (元件, 表达式, 系数, 在 Circuit::sats 里的下标——只有会饱和的电感才有)
-    stored: Vec<(String, usize, f64, Option<usize>)>,
+    /// (元件, 表达式, 系数, 会饱和的电感在 Circuit::sats 里的下标, 随电压变化的电容在 Circuit::nlcaps 里的下标)
+    stored: Vec<(String, usize, f64, Option<usize>, Option<usize>)>,
     rows: FastMap<Bits, DMat>,
     acc: Vec<f64>,
     t0: f64,
@@ -123,12 +123,12 @@ impl<'c> Sim<'c> {
                 }
                 'C' => {
                     exprs.push(vab(el.a, el.b));
-                    stored.push((el.name.clone(), exprs.len() - 1, 0.5 * el.v, None));
+                    stored.push((el.name.clone(), exprs.len() - 1, 0.5 * el.v, None, el.nl));
                 }
                 'L' => {
                     exprs.push(vec![(pidx(&ii)?, 1.0)]);
                     let sat = c.sats.iter().position(|s| s.name == el.name);
-                    stored.push((el.name.clone(), exprs.len() - 1, 0.5 * el.v, sat));
+                    stored.push((el.name.clone(), exprs.len() - 1, 0.5 * el.v, sat, None));
                 }
                 'V' | 'E' | 'G' => {
                     exprs.push(vab(el.a, el.b));
@@ -226,7 +226,11 @@ impl<'c> Sim<'c> {
         let rows = self.energy_rows(bits);
         let y = rows.matvec(x);
         let c = self.c;
-        self.energy.as_ref().unwrap().stored.iter().map(|&(_, k, cf, sat)| sat.map_or(cf * y[k] * y[k], |e| c.sats[e].energy(x))).collect()
+        self.energy.as_ref().unwrap().stored.iter().map(|&(_, k, cf, sat, nl)| match (sat, nl) {
+            (Some(e), _) => c.sats[e].energy(x),
+            (_, Some(j)) => c.nlcaps[j].w(y[k]),
+            _ => cf * y[k] * y[k],
+        }).collect()
     }
 
     fn energy_f(&self, rows: &DMat, x: &[f64]) -> Vec<f64> {

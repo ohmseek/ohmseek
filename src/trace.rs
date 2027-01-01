@@ -292,7 +292,7 @@ pub fn meta_json(c: &Circuit, sim: &Sim, netlist: &str, rows: usize, extra: &str
     format!(
         "{{\"schema\":\"ohmseek.run/v0\",\"netlist\":{},\"title\":{},\"states\":{},\"unknowns\":{},\"modes_built\":{},\
 \"gates\":[{}],\"switches\":[{}],\"mosfets\":[{}],\"watch\":[{}],\"rows\":{},\
-\"stats\":{{\"substeps\":{},\"gate_events\":{},\"diode_events\":{},\"zero_crossings\":{},\"line_events\":{},\"root_iters\":{},\"expm_calls\":{},\"forced_commutations\":{},\"inductor_cuts\":{},\"inductor_cut_j\":{:e}}}{sep}{extra}}}",
+\"stats\":{{\"substeps\":{},\"gate_events\":{},\"diode_events\":{},\"zero_crossings\":{},\"line_events\":{},\"root_iters\":{},\"expm_calls\":{},\"forced_commutations\":{},\"inductor_cuts\":{},\"inductor_cut_j\":{:e},\"cap_events\":{}}}{sep}{extra}}}",
         jstr(netlist),
         jstr(&c.title),
         c.nd,
@@ -313,6 +313,7 @@ pub fn meta_json(c: &Circuit, sim: &Sim, netlist: &str, rows: usize, extra: &str
         st.forced_commutations,
         st.inductor_cuts,
         st.inductor_cut_j,
+        st.cap_events,
     )
 }
 

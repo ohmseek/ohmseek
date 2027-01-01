@@ -17,6 +17,7 @@
 //! 事件：
 //! - 门极边沿：时刻已知，直接走到；
 //! - 二极管导通 / 关断、`.watch` 量过零：子步末端变号就在精确解上求根；
+//! - 随电压变化的电容（cossv=）越过段边界：同二极管，在精确解上求根，过界后换段（见 sim/nlc.rs）。
 //! 每次开关状态变化后跑一致性检查（settle），直到所有二极管的状态和电压电流自洽。
 
 use crate::circuit::{Bits, Circuit, Ctl, ModeSys};
@@ -26,6 +27,7 @@ use std::collections::HashMap;
 mod checks;
 mod energy;
 mod line;
+mod nlc;
 pub use checks::{t_max, ticks_checked, PssResult, MAX_TICKS};
 use checks::{pss_floor, PssMonitor, PssStep};
 pub use energy::EnergyReport;
@@ -158,6 +160,8 @@ pub struct Stats {
     pub inductor_cuts: u64,
     pub inductor_cut_j: f64,
     pub inductor_cut_first: Option<f64>,
+    /// 随电压变化的电容换段次数
+    pub cap_events: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -168,6 +172,8 @@ enum Guard {
     W(usize),
     /// 比较器（门槛随时间变，判据值用 cmp_val 算）
     C(usize),
+    /// 随电压变化的电容 j 越过当前段的上界（true）/ 下界（false）
+    Cap(usize, bool),
 }
 
 /// 门极的刻度化时刻表（外部门极：边沿在 State::ext_q 里）
@@ -687,13 +693,15 @@ impl<'c> Sim<'c> {
         y
     }
 
-    /// 各二极管判据值 g 和变化率 dg/dt（非二极管位置填 0）：判据是 x 的仿射函数，变化率 = 判据行 · (A·x)
+    /// 各二极管判据值 g 和变化率 dg/dt（非二极管位置填 0）：判据是 x 的仿射函数，变化率 = 判据行 · (A·x)。
+    /// 最后每颗随电压变化的电容两格（见 nlc.rs cap_rates）
     fn guard_rates(&self, bits: Bits, x: &[f64], d: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let sys = self.sys(bits);
         let ns = self.c.switches.len();
         let nk = self.c.knees.len();
         let nl = self.c.limits.len();
         let (mut g, mut m) = (vec![0.0; ns + nk + nl], vec![0.0; ns + nk + nl]);
+        self.cap_rates(bits, x, d, &mut g, &mut m);
         for j in 0..nl {
             (g[ns + nk + j], m[ns + nk + j], _) = self.limit_val(bits, j, x, d);
         }
@@ -875,7 +883,7 @@ impl<'c> Sim<'c> {
             let (g0, g1) = (sgn * g0v[i], sgn * g1v[i]);
             best = earlier(best, hermite_peak(g0, sgn * m0v[i] * h, g1, sgn * m1v[i] * h, (1e-6 * l.level.abs().max(1.0)).max(g0).max(g1)));
         }
-        best
+        earlier(best, self.cap_excursion(bits, g0v, m0v, g1v, m1v, h))
     }
 
     fn guard_val(&self, bits: Bits, g: Guard, x: &[f64]) -> f64 {
@@ -894,6 +902,7 @@ impl<'c> Sim<'c> {
             Guard::K(j, _) if j >= self.c.knees.len() => self.limit_val(bits, j - self.c.knees.len(), x, &[]).0,
             Guard::K(j, _) => self.knee_val(j, x),
             Guard::W(k) => sys.p.row_dot(self.c.watch[k], x),
+            Guard::Cap(j, up) => self.cap_margin(bits, j, up, x),
             Guard::C(_) => unreachable!("comparator thresholds depend on time: use cmp_val"),
         }
     }
@@ -987,10 +996,14 @@ impl<'c> Sim<'c> {
         let c = self.c;
         let nsw = c.switches.len();
         let mut yielded: Vec<Bits> = vec![]; // 已经让过路的开关组合
-        for _ in 0..(4 * (nsw + c.knees.len() + c.limits.len()) + 8) {
+        for _ in 0..(4 * (nsw + c.knees.len() + c.limits.len() + 2 * c.nlcaps.len()) + 8) {
             self.s.bits = self.knee_bits(self.s.bits, &self.s.x);
             let bits = self.s.bits;
             self.ensure(bits).map_err(|e| tr!("t={:.9e}：{e}", "t={:.9e}: {e}", self.s.t))?;
+            // 段号和电压对不上（初始状态、打靶扰动之后）：按电压重新定段
+            if self.reseg(bits) {
+                continue;
+            }
             // 指数 2 的开关组合：当前状态不满足约束（电感电流无处可去 / 电容电压被强行并联），
             // 先试着开通一只二极管给它让路；都不行才按磁链 / 电荷守恒投影（理想开关的强制换流）。
             if let Some((cm, p)) = self.sys(bits).cons.clone() {
@@ -1094,7 +1107,7 @@ impl<'c> Sim<'c> {
                     self.s.bits = if bits >> i & 1 == 1 { bits & !(1 << i) } else { self.turn_on(bits, i) };
                 }
                 // 投影动过 ψ，可能换了段
-                None if self.knee_bits(bits, &self.s.x) != bits => {}
+                None if self.knee_bits(bits, &self.s.x) != bits || self.reseg(bits) => {}
                 None => {
                     if self.modes[&bits].floating {
                         self.note_leaked(bits);
@@ -1173,13 +1186,14 @@ impl<'c> Sim<'c> {
         let inside = match g {
             Guard::Sw(_, on) | Guard::K(_, on) => if on { 1.0 } else { -1.0 },
             Guard::W(k) => self.s.last_sign[k],
+            Guard::Cap(..) => 1.0,
             Guard::C(_) => 0.0, // 不用：下面直接看 cmp_val
         };
         // 起点按符号已在界外（settle / 保留带接受的贴零状态）：改按 diode_viol 判界，找越过容差的第一个刻度。
         // 按符号找的话二分全落在界外、返回 +1 刻度，翻转后 settle 又翻回来，每圈只走 1 刻度（芝诺）。
         let by_viol = match g {
             Guard::Sw(_, _) => self.guard_val(bits, g, x) * inside < 0.0,
-            Guard::K(..) | Guard::W(_) | Guard::C(_) => false,
+            Guard::K(..) | Guard::W(_) | Guard::C(_) | Guard::Cap(..) => false,
         };
         let top = 63 - (n as u64).leading_zeros() as usize;
         let mut lo: i64 = 0;
@@ -1362,6 +1376,7 @@ impl<'c> Sim<'c> {
                 }
                 // 找越界
                 cands = self.diode_cands(bits, &x1);
+                self.cap_cands(bits, &x1, &mut cands);
                 cands.extend(cmps.iter().filter(|&&k| self.cmp_val(bits, k, &x1, self.s.tk + n) > 0.0).map(|&k| Guard::C(k)));
                 droot = None;
                 if n <= 1 || self.no_exc {
@@ -1499,6 +1514,15 @@ impl<'c> Sim<'c> {
                     self.stats.diode_events += 1;
                     self.record(2, -1);
                     self.post_h = to_ticks(POST_H0);
+                }
+                Guard::Cap(j, up) => {
+                    // 换段：电压、电荷连续，状态不跳，只换 E（不加密记录：换段不是开关动作）
+                    self.record(1, -1);
+                    self.cap_step(bits, j, up);
+                    self.settle()?;
+                    self.reset_signs()?;
+                    self.stats.cap_events += 1;
+                    self.record(2, -1);
                 }
             }
         }
