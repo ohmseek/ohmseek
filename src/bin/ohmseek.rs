@@ -14,6 +14,8 @@
 //! --keep "名字 名字"：逐事件的波形只记这些列（写法同 CSV 表头），别的不算也不存；不影响仿真结果。
 //! .lib + `M … model=名字`：管子的参数从厂家 SPICE 模型里算（src/spice/device.rs）；--zoom [管子]：再用厂家模型
 //! 重算最后一次开通和关断（src/spice/zoom.rs），写 `<out>.zoom.<管子>.on.csv` / `.off.csv`。
+//! --stat "名字 名字" [T0 T1]：边算边求最小、最大、平均、有效值（src/stat.rs），打印在标准输出，也写进 meta；
+//! --no-csv：只要这些数，不写波形。--max-csv MB：波形文件的上限，默认 200，到了就抽稀、保留尖峰（src/table.rs）。
 //! --html：另存一个单文件网页（电路图 + 波形），双击就能看；电路图布局取网表旁边的同名 .layout，没有就自动排。
 //! 退出码：0 正常；2 出错（含状态发散到 NaN / Inf、稳态打靶没收敛——后者 CSV / meta 照写，meta 里 converged=false）。
 //! 电感电流因无续流通路被强制清零时，结束时在 stderr 汇总警告（次数、丢弃储能），meta 的 stats 里也有。
@@ -22,10 +24,10 @@
 use ohmseek::cctl::CtlLib;
 use ohmseek::circuit::{parse_num, Circuit};
 use ohmseek::pwm::PwmCtl;
-use ohmseek::sim::Sim;
+use ohmseek::sim::{to_ticks, Sim};
 use ohmseek::spice::device::{self, Dev};
 use ohmseek::spice::{cmd, zoom::Shot};
-use ohmseek::{tr, trace};
+use ohmseek::{stat, table, tr, trace};
 use std::time::Instant;
 
 fn main() {
@@ -71,29 +73,39 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str, devs
     if flag(args, "--zoom") && win.is_none() {
         return Err(tr!("--ctl 时 --zoom 要和 --trace t0 t1 一起用：从这段逐次开关的波形里挑一次放大", "with --ctl, --zoom needs --trace t0 t1: it picks an event from that window"));
     }
+    let bare = no_csv(args)?;
+    if bare && win.is_some() {
+        return Err(tr!("--no-csv 是不写波形文件，--trace 是要写，只能用一个", "--no-csv writes no waveform files and --trace asks for one; use only one of them"));
+    }
+    let cap = table::cap_arg(args)?;
     let hmax = arg(args, "--hmax").map(|s| parse_num(&s)).transpose()?.unwrap_or_else(|| c.period.map_or(1e-7, |p| p / 400.0));
     let out = arg(args, "--out").unwrap_or_else(|| "ohmseek_out.csv".into());
     let (lib, ctl_name, ctl_text) = CtlLib::load(c, Some(file), (b"", ""), arg(args, "--cc").as_deref(), 2)?;
     let mut sim = Sim::new(c, hmax)?;
     sim.keep = keep;
+    sim.stat = stat::Stat::from_args(args, c, 0, to_ticks(tend), false)?;
     let mut ctl = PwmCtl::new(&lib, c)?;
     notes(c);
     let t0 = Instant::now();
-    ctl.csv_to(&out)?;
+    ctl.no_csv = bare;
+    if !bare {
+        ctl.csv_to(&out, cap)?;
+    }
     let (tp, tmp) = trace::trace_paths(&out);
-    let sink = win.map(|w| trace::Sink::create(c, sim.keep.as_ref(), &tp).map(|s| (w, s))).transpose()?;
+    let sink = win.map(|w| trace::Sink::create(c, sim.keep.as_ref(), &tp, cap).map(|s| (w, s.strict(flag(args, "--zoom"))))).transpose()?;
     let r = ohmseek::ctl::run_traced(&mut sim, &mut ctl, tend, sink);
     let saved = ctl.csv_end();
-    let rows = r.map_err(|e| partial(e, &out))?;
-    saved?;
+    let rows = r.map_err(|e| if bare { e } else { partial(e, &out) })?;
+    let saved = saved?;
     let wall = t0.elapsed().as_secs_f64();
     let shots = zoom(args, c, devs, &tp, &out)?;
     let save = |p: &str, s: &str| std::fs::write(p, s).map_err(|e| tr!("写 {p}：{e}", "cannot write {p}: {e}"));
-    let extra = format!("\"control\":{},\"wall_s\":{{\"sim\":{wall:.6}}}{}", trace::jstr(&ctl_name), extra_json(devs, &shots));
-    let meta = trace::meta_json(c, &sim, path, ctl.steps, &extra);
+    let extra = format!("\"control\":{},\"wall_s\":{{\"sim\":{wall:.6}}}{}{}", trace::jstr(&ctl_name), extra_json(devs, &shots), results(&sim));
+    let extra_out = saved.map_or(String::new(), |n| thinned(&out, n));
+    let meta = trace::meta_json(c, &sim, path, saved.map_or(0, |n| n.rows), &format!("{extra}{extra_out}"));
     save(&(out.trim_end_matches(".csv").to_string() + ".meta.json"), &meta)?;
     if let Some(n) = rows {
-        save(&tmp, &trace::meta_json(c, &sim, path, n, &extra))?;
+        save(&tmp, &trace::meta_json(c, &sim, path, n.rows, &format!("{extra}{}", thinned(&tp, n))))?;
     }
     if let Some(h) = arg(args, "--html") {
         let samples = win.map_or(Ok(String::new()), |(a, b)| trace::samples_from(&out, a, b))?;
@@ -107,6 +119,33 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str, devs
         eprintln!("{}", tr!("[ohmseek] 警告：{w}", "[ohmseek] warning: {w}"));
     }
     Ok(())
+}
+
+/// --no-csv：只要 --stat 的结果，不写波形文件
+fn no_csv(args: &[String]) -> Result<bool, String> {
+    let on = flag(args, "--no-csv");
+    if on && !flag(args, "--stat") {
+        return Err(tr!("--no-csv 要和 --stat 一起用，否则没有任何结果", "--no-csv needs --stat, otherwise there is no result"));
+    }
+    if on && (flag(args, "--html") || flag(args, "--zoom")) {
+        return Err(tr!("--html 和 --zoom 要用波形文件，不能和 --no-csv 一起用", "--html and --zoom need the waveform file; do not combine them with --no-csv"));
+    }
+    Ok(on)
+}
+
+/// 打印 --stat 的结果（标准输出，CSV），返回 meta 里的片段
+fn results(sim: &Sim) -> String {
+    let Some(s) = &sim.stat else { return String::new() };
+    let l = s.lines();
+    print!("{}", stat::csv(&l));
+    format!(",{}", stat::json(&l))
+}
+
+/// 波形抽稀过：提示一句，返回 meta 里的片段
+fn thinned(path: &str, n: table::Saved) -> String {
+    let Some(t) = table::note(path, n) else { return String::new() };
+    eprintln!("{}", tr!("[ohmseek] 提示：{t}", "[ohmseek] note: {t}"));
+    format!(",\"thinned\":true,\"rows_computed\":{}", n.all)
 }
 
 fn flag(args: &[String], k: &str) -> bool {
@@ -151,10 +190,11 @@ fn models(devs: &[Dev], zoom: bool) {
 
 /// 命令行主体（args 不含程序名）；Err = 退出码 2
 fn run(args: Vec<String>) -> Result<(), String> {
-    let path = args.first().ok_or_else(|| tr!("用法：ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"信号 信号\"] [--zoom [管子]] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]\n      ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1 [--keep \"信号 信号\"]] [--cc 编译器] [--out x.csv] [--html x.html]\n      ohmseek model    看厂家器件模型，算出 ron、vf、rd 和 Coss 表\n      ohmseek spice    直接跑一份 SPICE 网表（试验）\n      ohmseek report   把问题发给开发者（先给您看内容，按回车才发）\n      ohmseek update   更新到最新版\nOhmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布", "usage: ohmseek <netlist> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"signal signal\"] [--zoom [Q1]] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang en|zh]\n       ohmseek <netlist> --ctl control.c --tend T [--trace T0 T1 [--keep \"signal signal\"]] [--cc compiler] [--out x.csv] [--html x.html]\n       ohmseek model    list a vendor model file, or compute ron, vf, rd and the Coss table\n       ohmseek spice    run a SPICE netlist (experimental)\n       ohmseek report   send a problem to the developers (shows the content first)\n       ohmseek update   update to the latest version\nOhmseek is free software under AGPL-3.0-only; copyright holder: see README"))?;
+    let path = args.first().ok_or_else(|| tr!("用法：ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"信号 信号\"] [--stat \"信号 信号\" [T0 T1]] [--no-csv] [--max-csv MB] [--zoom [管子]] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]\n      ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1 [--keep \"信号 信号\"]] [--cc 编译器] [--out x.csv] [--html x.html]\n      ohmseek batch    按清单批量跑，按内存和核数自动定同时跑几个\n      ohmseek model    看厂家器件模型，算出 ron、vf、rd 和 Coss 表\n      ohmseek spice    直接跑一份 SPICE 网表（试验）\n      ohmseek report   把问题发给开发者（先给您看内容，按回车才发）\n      ohmseek update   更新到最新版\nOhmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布", "usage: ohmseek <netlist> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"signal signal\"] [--stat \"signal signal\" [T0 T1]] [--no-csv] [--max-csv MB] [--zoom [Q1]] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang en|zh]\n       ohmseek <netlist> --ctl control.c --tend T [--trace T0 T1 [--keep \"signal signal\"]] [--cc compiler] [--out x.csv] [--html x.html]\n       ohmseek batch    run a list of cases, as many at once as memory and cores allow\n       ohmseek model    list a vendor model file, or compute ron, vf, rd and the Coss table\n       ohmseek spice    run a SPICE netlist (experimental)\n       ohmseek report   send a problem to the developers (shows the content first)\n       ohmseek update   update to the latest version\nOhmseek is free software under AGPL-3.0-only; copyright holder: see README"))?;
     match path.as_str() {
         "model" => return cmd::model(&args[1..]),
         "spice" => return cmd::spice(&args[1..]),
+        "batch" => return ohmseek::cli::batch::command(&args[1..]),
         _ => {}
     }
     let text = std::fs::read_to_string(path).map_err(|e| tr!("读 {path}：{e}", "cannot read {path}: {e}"))?;
@@ -174,11 +214,21 @@ fn run(args: Vec<String>) -> Result<(), String> {
         let g = &g.name;
         return Err(tr!("门极 {g} 是外部门极（GATE {g} ext），要用 --ctl 控制.c 给出驱动它的控制代码", "gate {g} is external (GATE {g} ext); give the control code that drives it with --ctl FILE.c"));
     }
+    let bare = no_csv(&args)?;
+    let cap = table::cap_arg(&args)?;
     let period = c.period.or(c.gates.iter().find(|g| !g.ext).map(|g| g.period));
     let hmax = num("--hmax", period.map_or(1e-6, |p| p / 400.0))?;
     let out = arg(&args, "--out").unwrap_or_else(|| "ohmseek_out.csv".into());
     let mut sim = Sim::new(&c, hmax)?;
     sim.keep = trace::Keep::from_args(&args, &c)?;
+    // 从现在记到 t1：波形文件、统计
+    let start = |sim: &mut Sim, t1: f64, pss: bool| -> Result<(), String> {
+        sim.stat = stat::Stat::from_args(&args, &c, sim.s.tk, to_ticks(t1), pss)?;
+        if !bare {
+            sim.record_to(trace::Sink::create(&c, sim.keep.as_ref(), &out, cap)?.strict(flag(&args, "--zoom")));
+        }
+        Ok(())
+    };
     let t0 = Instant::now();
     let mut pss_info = String::from("null");
     let mut pss_fail = None;
@@ -214,7 +264,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         );
         let k = num("--record", 1.0)?;
         let t1 = sim.s.t + k * p;
-        sim.record_to(trace::Sink::create(&c, sim.keep.as_ref(), &out)?);
+        start(&mut sim, t1, true)?;
         done = sim.run_until(t1);
     } else {
         let tend = num("--tend", period.map_or(1e-3, |p| 10.0 * p))?;
@@ -223,25 +273,27 @@ fn run(args: Vec<String>) -> Result<(), String> {
         if from > 0.0 {
             sim.run_until(from)?;
         }
-        sim.record_to(trace::Sink::create(&c, sim.keep.as_ref(), &out)?);
+        start(&mut sim, tend, false)?;
         done = sim.run_until(tend);
     }
     let wall = t0.elapsed().as_secs_f64();
     let rows = sim.record_end();
-    done.map_err(|e| partial(e, &out))?;
-    let rows = rows?.unwrap_or(0);
+    done.map_err(|e| if bare { e } else { partial(e, &out) })?;
+    let rows = rows?.unwrap_or(table::Saved { rows: 0, all: 0 });
     let shots = if pss_fail.is_none() { zoom(&args, &c, &devs, &out, &out)? } else { vec![] };
     if let Some(h) = arg(&args, "--html") {
         let csv = trace::read_for_page(&out)?;
         page(&h, &c, path, &text, &csv, None, &shots)?;
     }
     let extra = format!(
-        "\"pss\":{pss_info},\"wall_s\":{{\"build\":{:.6},\"sim\":{:.6}}}{}",
+        "\"pss\":{pss_info},\"wall_s\":{{\"build\":{:.6},\"sim\":{:.6}}}{}{}{}",
         (t0 - t_build).as_secs_f64(),
         wall,
-        extra_json(&devs, &shots)
+        extra_json(&devs, &shots),
+        results(&sim),
+        thinned(&out, rows)
     );
-    let meta = trace::meta_json(&c, &sim, path, rows, &extra);
+    let meta = trace::meta_json(&c, &sim, path, rows.rows, &extra);
     let mpath = out.trim_end_matches(".csv").to_string() + ".meta.json";
     std::fs::write(&mpath, &meta).map_err(|e| tr!("写 {mpath}：{e}", "cannot write {mpath}: {e}"))?;
     eprintln!("{meta}");

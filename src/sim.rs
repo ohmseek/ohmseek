@@ -251,6 +251,8 @@ pub struct Sim<'c> {
     sink: Option<crate::trace::Sink>,
     /// 写盘出的错，主循环里报
     sink_err: Option<String>,
+    /// 边算边统计（`--stat`）；和 record_to 一样，要记录的那段开始前才放进来
+    pub stat: Option<crate::stat::Stat>,
     /// 只记这些列（`--keep`）；None = 全部。给了它，Row::vals 就只有 keep.probes 那几个，按它的顺序
     pub keep: Option<crate::trace::Keep>,
     pub stats: Stats,
@@ -418,6 +420,7 @@ impl<'c> Sim<'c> {
             rec: None,
             sink: None,
             sink_err: None,
+            stat: None,
             keep: None,
             stats: Stats::default(),
             cmps: vec![],
@@ -1136,7 +1139,23 @@ impl<'c> Sim<'c> {
         Ok(())
     }
 
+    /// 在记波形或统计：取样要加密
+    fn recording(&self) -> bool {
+        self.rec.is_some() || self.stat.as_ref().is_some_and(|s| s.on(self.s.tk))
+    }
+
+    fn sample_stat(&mut self) {
+        if let Some(mut s) = self.stat.take() {
+            let p = &self.sys(self.s.bits).p;
+            s.put(self.s.tk, self.s.t, |i| p.row_dot(i, &self.s.x));
+            self.stat = Some(s);
+        }
+    }
+
     fn record(&mut self, kind: u8, ev: i32) {
+        if self.stat.as_ref().is_some_and(|s| s.on(self.s.tk)) {
+            self.sample_stat();
+        }
         if self.rec.is_none() {
             return;
         }
@@ -1170,7 +1189,7 @@ impl<'c> Sim<'c> {
     }
 
     /// 结束记录、写完剩下的行，返回总行数；没用 record_to 时返回 None。仿真中途出错也可以调，把已经算好的存下来
-    pub fn record_end(&mut self) -> Result<Option<usize>, String> {
+    pub fn record_end(&mut self) -> Result<Option<crate::table::Saved>, String> {
         let Some(mut s) = self.sink.take() else { return Ok(None) };
         let rows = self.rec.take().unwrap_or_default();
         if let Some(e) = self.sink_err.take() {
@@ -1296,6 +1315,9 @@ impl<'c> Sim<'c> {
         }
         if self.rec.as_ref().is_some_and(|r| r.is_empty()) {
             self.record(0, -1);
+        } else if self.stat.as_ref().is_some_and(|s| s.due(self.s.tk)) {
+            self.ensure(self.s.bits)?;
+            self.sample_stat();
         }
         let mut same_t_events = 0;
         let mut last_ev = i64::MIN;
@@ -1318,6 +1340,9 @@ impl<'c> Sim<'c> {
                 continue;
             }
             let mut tstop = tg.min(end);
+            if let Some(s) = &self.stat {
+                tstop = tstop.min(s.next_edge(self.s.tk));
+            }
             // 记录时：开关状态变化后按 20 ps ×4 递增加密采样，快过程（Ron·Coss 几十 ps）在波形上也是陡的
             let bits = self.s.bits;
             if self.cached > self.cache_max {
@@ -1341,7 +1366,7 @@ impl<'c> Sim<'c> {
                 }
             }
             let step = self.modes[&bits].step;
-            let hcap = if self.rec.is_some() && self.post_h > 0 { self.post_h.min(step) } else { step };
+            let hcap = if self.post_h > 0 && self.recording() { self.post_h.min(step) } else { step };
             let mut n = (tstop - self.s.tk).min(hcap);
             if let Some(l) = &self.lines {
                 n = n.min(l.until - self.s.tk).min(l.step);
@@ -1429,7 +1454,7 @@ impl<'c> Sim<'c> {
             }
             let n_dc = cands.len();
             // 过零只为记录服务：不记录时（预热、稳态迭代）不求根
-            let watching = self.rec.is_some();
+            let watching = self.recording();
             for k in 0..self.c.watch.len() {
                 let v = self.guard_val(bits, Guard::W(k), &x1);
                 if v.abs() > self.wtol(bits, k, &x1) && v.signum() != self.s.last_sign[k] {

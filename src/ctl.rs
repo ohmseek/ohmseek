@@ -49,7 +49,7 @@ pub fn run_controlled<C: Controller + ?Sized>(sim: &mut Sim, ctl: &mut C, end: i
 
 /// 带控制器跑到 `tend` 秒；给了 `win` 就把这段时间里每次开关动作边算边写进文件，返回写了多少行。
 /// 中途出错时已经算好的行也写完
-pub fn run_traced<C: Controller + ?Sized>(sim: &mut Sim, ctl: &mut C, tend: f64, win: Option<((f64, f64), crate::trace::Sink)>) -> Result<Option<usize>, String> {
+pub fn run_traced<C: Controller + ?Sized>(sim: &mut Sim, ctl: &mut C, tend: f64, win: Option<((f64, f64), crate::trace::Sink)>) -> Result<Option<crate::table::Saved>, String> {
     let mut rows = None;
     if let Some(((a, b), sink)) = win {
         run_controlled(sim, ctl, to_ticks(a))?;

@@ -23,4 +23,6 @@ pub mod numfmt;
 pub mod pwm;
 pub mod sim;
 pub mod spice;
+pub mod stat;
+pub mod table;
 pub mod trace;

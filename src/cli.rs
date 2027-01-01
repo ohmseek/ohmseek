@@ -4,6 +4,7 @@
 //! 三个命令行程序共用的外壳：定语言、打印错误、存出错报告、程序末尾的提示。
 //! 联网只有两处，都在这个目录里：`report`（用户按回车才发）和 `update`（每天问一次最新版本号，可以关）。
 
+pub mod batch;
 pub mod json;
 pub mod net;
 pub mod report;
@@ -61,7 +62,8 @@ pub fn main(prog: &'static str, run: fn(Vec<String>) -> Result<(), String>) {
     crate::cores::allow_big_cores();
     let argv: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let args = lang::init(argv.clone());
-    let first = args.as_ref().ok().and_then(|a| a.first()).map(String::as_str);
+    let first = args.as_ref().ok().and_then(|a| a.first()).cloned();
+    let first = first.as_deref();
     if matches!(first, Some("--version" | "-V")) {
         println!("{prog} {VERSION}");
         return;
@@ -84,7 +86,12 @@ pub fn main(prog: &'static str, run: fn(Vec<String>) -> Result<(), String>) {
     }
     report::watch_panics(prog, argv.clone());
     update::start_check();
+    // batch 自己不算，只给它开的那些仿真算名额
+    if !matches!(first, None | Some("batch" | "model")) {
+        crate::guard::enter();
+    }
     let r = args.and_then(run);
+    crate::guard::leave();
     match &r {
         Ok(()) => report::first_run_tip(),
         Err(e) => {

@@ -12,7 +12,7 @@
 use crate::circuit::{parse_num, Circuit};
 use crate::numfmt::push_sci;
 use crate::sim::{to_ticks, Row, Sim};
-use std::io::Write;
+use crate::table::{Saved, Table};
 
 /// 逐事件轨迹时间窗 [t0, t1]（刻度）。调用方把 [`Window::next_edge`] 并进自己的下一个采样时刻，
 /// 每到一个采样时刻调 [`Window::poll`]；仿真结束调 [`Window::finish`] 取走记下的行（窗口还开着就收尾）。
@@ -195,36 +195,30 @@ pub fn jstr(s: &str) -> String {
 
 /// 边算边写的波形表：交给 [`Sim::record_to`]，仿真每攒几千行就写盘，长波形不堆在内存里
 pub struct Sink {
-    f: std::io::BufWriter<std::fs::File>,
-    path: String,
+    t: Table,
     keep: Keep,
     line: String,
-    /// 写了多少行
-    pub rows: usize,
 }
 
 impl Sink {
-    /// 建文件、写表头。`keep` 要和 `Sim::keep` 一致，None = 全部。
+    /// 建文件、写表头。`keep` 要和 `Sim::keep` 一致，None = 全部；`cap` 是文件大小上限（字节），到了就抽稀。
     /// 时间列用最短往返表示（同一时刻的多行要能逐位比较）；数值列 9 位有效数字
-    pub fn create(c: &Circuit, keep: Option<&Keep>, path: &str) -> Result<Sink, String> {
+    pub fn create(c: &Circuit, keep: Option<&Keep>, path: &str, cap: Option<u64>) -> Result<Sink, String> {
         let keep = keep.cloned().unwrap_or_else(|| Keep::all(c));
-        let f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))?);
         let mut hdr = vec!["t_s".to_string(), "kind".into(), "ev".into()];
         hdr.extend(keep.gates.iter().map(|&i| format!("g({})", c.gates[i].name)));
         hdr.extend(keep.switches.iter().map(|&i| format!("s({})", c.switches[i].name)));
         hdr.extend(keep.probes.iter().map(|&i| c.probes[i].name.clone()));
-        let mut s = Sink { f, path: path.into(), keep, line: hdr.join(",") + "\n", rows: 0 };
-        s.write_line()?;
-        Ok(s)
+        Ok(Sink { t: Table::create(path, &hdr.join(","), cap)?, keep, line: String::new() })
     }
 
-    fn write_line(&mut self) -> Result<(), String> {
-        let path = &self.path;
-        self.f.write_all(self.line.as_bytes()).map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))
+    /// 到上限时报错，不抽稀
+    pub fn strict(self, on: bool) -> Sink {
+        if on { Sink { t: self.t.strict(), ..self } } else { self }
     }
 
     pub fn put(&mut self, rows: &[Row]) -> Result<(), String> {
-        crate::guard::disk(self.path.as_ref())?;
+        crate::guard::disk(self.t.path().as_ref())?;
         for r in rows {
             self.line.clear();
             self.line += &format!("{},{},{}", r.t, r.kind, r.ev);
@@ -238,23 +232,19 @@ impl Sink {
                 self.line.push(',');
                 push_sci(&mut self.line, v);
             }
-            self.line.push('\n');
-            self.write_line()?;
-            self.rows += 1;
+            self.t.line(&self.line)?;
         }
         Ok(())
     }
 
-    pub fn finish(mut self) -> Result<usize, String> {
-        let path = &self.path;
-        self.f.flush().map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))?;
-        Ok(self.rows)
+    pub fn finish(self) -> Result<Saved, String> {
+        self.t.finish()
     }
 }
 
 /// 把已经在内存里的行写成 CSV
 pub fn write_csv(c: &Circuit, rows: &[Row], keep: Option<&Keep>, path: &str) -> Result<(), String> {
-    let mut s = Sink::create(c, keep, path)?;
+    let mut s = Sink::create(c, keep, path, None)?;
     s.put(rows)?;
     s.finish().map(|_| ())
 }
@@ -332,10 +322,10 @@ mod tests {
         let rows = a.rec.take().unwrap();
         write_csv(&c, &rows, None, &path("a.csv")).unwrap();
         let mut b = Sim::new(&c, 2e-8).unwrap();
-        b.record_to(Sink::create(&c, None, &path("b.csv")).unwrap());
+        b.record_to(Sink::create(&c, None, &path("b.csv"), None).unwrap());
         b.run_until(200e-6).unwrap();
         assert!(b.rec.as_ref().unwrap().len() < 4096);
-        assert_eq!(b.record_end().unwrap(), Some(rows.len()));
+        assert_eq!(b.record_end().unwrap(), Some(Saved { rows: rows.len(), all: rows.len() }));
         assert!(rows.len() > 10000, "{}", rows.len());
         let (x, y) = (std::fs::read_to_string(path("a.csv")).unwrap(), std::fs::read_to_string(path("b.csv")).unwrap());
         assert!(x == y);

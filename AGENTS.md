@@ -11,7 +11,7 @@ The programs are `ohmseek` (any circuit, open loop or with control code in C), `
 1. Turn the request into a netlist and save it as a new `.cir` file. If the user did not give a value (inductance, dead time, load), choose a reasonable one and tell them what you chose.
 2. Run it with `--lang en` (or `zh`) and `--out`. Do not add `--html` unless the user asks to see the waveforms: the page is for people, holds a second copy of the CSV, and fills the disk when you run many cases.
 3. Check the exit code: 0 is a normal finish, 2 is an error or a steady state that did not converge. The reason is on stderr, with the line number for netlist errors. Do not report numbers from a run that returned 2.
-4. Compute the requested numbers from the CSV, compare them with a hand estimate (duty ratio, volt-seconds, power balance), then report them. If the user wants to see the waveforms, run that one case again with `--html my.html` and give them the path; the page opens in a browser with a double click and shows the schematic and waveforms.
+4. Take peak, mean and RMS values from `--stat`, which needs no waveform file, and anything else from the CSV. Compare the numbers with a hand estimate (duty ratio, volt-seconds, power balance), then report them. If the user wants to see the waveforms, run that one case again with `--html my.html` and give them the path; the page opens in a browser with a double click and shows the schematic and waveforms.
 
 Spell options exactly as written here: an unknown option is ignored, not reported.
 
@@ -30,6 +30,9 @@ ohmseek my.cir --tend 2m --from 1.5m --out my.csv --lang en
 | `--tol`, `--maxit` | Steady-state tolerance (1e-9) and iteration limit (30) |
 | `--tend T`, `--from T0` | Without `--pss`: transient from the initial values to T, recorded from T0 on |
 | `--keep "iL Vo g(HS)"` | Record only these columns, written as in the CSV header; the rest are neither computed nor stored. The results do not change. Use it for long runs and circuits with many elements, where the full CSV is large. With `--ctl` it applies to `--trace` |
+| `--stat "iL Vo"`, `--stat "iL" T0 T1` | Minimum, maximum (with their times), time-weighted mean and RMS of these signals, over the recorded time or from T0 to T1. May be repeated with other windows. Printed on standard output as a small CSV and written to the `stat` list of `meta.json`. With `--ctl` it covers the whole run and needs no `--trace` |
+| `--no-csv` | Write no waveform file, only the `--stat` results. Use it for parameter sweeps |
+| `--max-csv MB` | Largest size of each waveform file, default 200. A file that reaches it is thinned out and the run goes on, see "Memory and disk". `0` = no limit |
 | `--zoom`, `--zoom Q1` | Recompute the last turn-on and turn-off of each transistor that has a `model=` (or of Q1 only) with its vendor SPICE model, see "Switching loss" below. Not together with `--keep` |
 | `--out`, `--html` | Output files (default `ohmseek_out.csv`, no page). `--html` is only for a user who wants to look at the waveforms |
 
@@ -296,27 +299,22 @@ It takes the same `--trace` and `--cc`. **Always give `--ctl`**; `--ctl builtin`
 
 ## Many operating points
 
-A run is one single-threaded process and there is no batch command. Write one netlist (or `.c` file) per operating point and start several processes at once, up to the number of CPU cores, each with its own `--out`:
+A run is one single-threaded process. Write one netlist (or `.c` file) per operating point, put the command lines in a list and let `ohmseek batch` run them. Do not start dozens of processes yourself: together with your own scripts they can use up the memory of the computer.
 
-```python
-import subprocess
-from concurrent.futures import ThreadPoolExecutor
+`list.txt`, one case per line, written as the arguments of `ohmseek`; every line needs its own `--out`:
 
-base = open("my.cir", encoding="utf-8").read()
-assert "RL   vo 0   2.5" in base
-
-def run(r):
-    name = f"load_{r}"
-    with open(name + ".cir", "w", encoding="utf-8") as f:
-        f.write(base.replace("RL   vo 0   2.5", f"RL   vo 0   {r}"))
-    p = subprocess.run(["./ohmseek", name + ".cir", "--pss", "--out", name + ".csv", "--lang", "en"],
-                       capture_output=True, text=True, encoding="utf-8")
-    return name, p.returncode, p.stderr[-300:] if p.returncode else ""
-
-with ThreadPoolExecutor(8) as pool:
-    for r in pool.map(run, [1.25, 2.5, 5, 10]):
-        print(r)
 ```
+load_1.cir --pss --stat "iL Vo" --no-csv --out load_1.csv
+load_2.cir --pss --stat "iL Vo" --no-csv --out load_2.csv
+```
+
+```
+ohmseek batch list.txt --out results.csv --lang en
+```
+
+- The first case runs alone to measure its memory; then as many run at once as free memory and CPU cores allow. Cores are shared with other Ohmseek runs on the same computer, so two batches started separately do not overload it. `--jobs N` lowers the number.
+- `results.csv` has one row per case and `--stat` signal: `line` (line number in the list), `exit`, `seconds`, `peak_mb`, then the `--stat` columns. Without `--out` it goes to standard output.
+- A failed case does not stop the others; its reason is on stderr and the exit code is 2. Stopping the batch on Windows also stops the cases it started.
 
 Low-priority background processes are fine: on CPUs with performance and efficiency cores, the programs ask Windows not to keep them on the slow cores.
 
@@ -329,9 +327,11 @@ Low-priority background processes are fine: on CPUs with performance and efficie
 
 ## Memory and disk
 
+- **Do not load large waveform files into a script.** A 1 GB CSV takes several GB in Python, and a few scripts doing that at once bring the computer down. Ask for the numbers with `--stat ... --no-csv`.
 - Waveforms are written to the CSV while the simulation runs, so a long recording needs disk space, not memory. A circuit with dozens of switches can write over 1 GB per millisecond: record a short window with `--trace` or `--from`, or fewer columns with `--keep`.
+- A waveform file that reaches 200 MB (`--max-csv`) is thinned out: in every group of rows, the first row and the rows with the largest and smallest value of each column are kept unchanged. Peaks and their times stay exact, but averages and RMS values computed from the file are not; use `--stat`. `meta.json` then has `"thinned":true`. With `--zoom` the run stops with an error instead.
 - Above 500 MB of CSV no web page is made: the command reports an error, but the CSV is complete.
-- If memory or disk space is about to run out, the simulation stops with an error and exit code 2; the rows computed so far stay in the CSV. `OHMSEEK_MAX_MEM=4000` sets a limit in MB for one process. Set it when running many simulations at once.
+- When the memory of the computer runs low, the Ohmseek runs on it take turns: the one started first goes on, the others wait and say so on stderr. If Ohmseek itself is using the memory (over 1 GB in total), one run stops with an error and exit code 2: the one that uses more than half of it, otherwise the one started last. Low means less than 5 % free (at least 500 MB, at most 2 GB); `OHMSEEK_KEEP_FREE=8000` sets it in MB. A full disk also stops the run. The rows computed so far stay in the CSV. `OHMSEEK_MAX_MEM=4000` sets a limit in MB for one process.
 
 ## Limits to tell the user about
 
