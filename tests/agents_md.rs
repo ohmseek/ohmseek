@@ -54,7 +54,8 @@ fn examples_in_agents_md_run() {
     let (a, t) = v.windows(2).fold((0.0, 0.0), |(a, t), w| (a + 0.5 * (w[0].1 + w[1].1) * (w[1].0 - w[0].0), t + w[1].0 - w[0].0));
     assert!((a / t - 4.75).abs() < 0.1, "Vo {}", a / t);
     assert!(std::fs::read_to_string(d.join("my.meta.json")).unwrap().contains("\"converged\":true"));
-    assert!(d.join("my.html").is_file());
+    // 网页给人看：照文档默认的命令跑不该出
+    assert!(!d.join("my.html").exists());
 
     // C 控制的 Buck：稳到 5 V，电流到 2 A，起机不过冲太多
     std::fs::write(d.join("buck_c.cir"), block("netlist-ctl")).unwrap();
