@@ -431,7 +431,9 @@ mod tests {
                 if f.is_dir() {
                     walk(&f, n);
                 } else if f.extension().is_some_and(|e| e == "layout") {
-                    let c = Circuit::parse(&std::fs::read_to_string(f.with_extension("cir")).unwrap()).unwrap();
+                    let cir = f.with_extension("cir");
+                    let (text, _) = crate::spice::device::resolve(&std::fs::read_to_string(&cir).unwrap(), cir.to_str().unwrap()).unwrap();
+                    let c = Circuit::parse(&text).unwrap();
                     let j = drawing(&c, Some(&std::fs::read_to_string(&f).unwrap())).unwrap();
                     assert!(j.ends_with("\"warn\":[]}"), "{}：{j}", f.display());
                     let labels = j.split("\"labels\":[").nth(1).unwrap().split("],\"dots\"").next().unwrap();

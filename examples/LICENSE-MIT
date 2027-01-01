@@ -1,6 +1,7 @@
 MIT License
 
-Applies to examples/totem_pfc.c and examples/ohmseek_ctl.h only.
+Applies to examples/totem_pfc.c, examples/ohmseek_ctl.h and
+examples/models/demo.lib only.
 The rest of Ohmseek is licensed under AGPL-3.0-only (see ../LICENSE).
 
 Copyright (C) 2026 宁波锐克尔电子有限公司

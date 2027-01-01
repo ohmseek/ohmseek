@@ -12,6 +12,8 @@
 //! 收敛 = 相对残差 < --tol，或残差停滞在刻度量化 / 舍入的残差底（meta 里 floor_limited=true，见 Sim::pss_with）。
 //! 不带 --pss：从 0 瞬态跑到 --tend，只记录 t ≥ --from 的部分。
 //! --keep "名字 名字"：逐事件的波形只记这些列（写法同 CSV 表头），别的不算也不存；不影响仿真结果。
+//! .lib + `M … model=名字`：管子的参数从厂家 SPICE 模型里算（src/spice/device.rs）；--zoom [管子]：再用厂家模型
+//! 重算最后一次开通和关断（src/spice/zoom.rs），写 `<out>.zoom.<管子>.on.csv` / `.off.csv`。
 //! --html：另存一个单文件网页（电路图 + 波形），双击就能看；电路图布局取网表旁边的同名 .layout，没有就自动排。
 //! 退出码：0 正常；2 出错（含状态发散到 NaN / Inf、稳态打靶没收敛——后者 CSV / meta 照写，meta 里 converged=false）。
 //! 电感电流因无续流通路被强制清零时，结束时在 stderr 汇总警告（次数、丢弃储能），meta 的 stats 里也有。
@@ -21,6 +23,8 @@ use ohmseek::cctl::CtlLib;
 use ohmseek::circuit::{parse_num, Circuit};
 use ohmseek::pwm::PwmCtl;
 use ohmseek::sim::Sim;
+use ohmseek::spice::device::{self, Dev};
+use ohmseek::spice::{cmd, zoom::Shot};
 use ohmseek::{tr, trace};
 use std::time::Instant;
 
@@ -33,11 +37,12 @@ fn arg(args: &[String], k: &str) -> Option<String> {
 }
 
 /// 写网页：`csv` 是波形表，C 控制代码（有的话）排在网表前面。标题只写文件名：网页发给别人时不带本机目录
-fn page(h: &str, c: &Circuit, path: &str, net: &str, csv: &str, ctl: Option<ohmseek::html::Source>) -> Result<(), String> {
+fn page(h: &str, c: &Circuit, path: &str, net: &str, csv: &str, ctl: Option<ohmseek::html::Source>, shots: &[Shot]) -> Result<(), String> {
     let name = ohmseek::html::file_name(path);
     let mut src: Vec<_> = ctl.into_iter().collect();
     src.push(ohmseek::html::Source { name: &name, text: net, control: false, samples: "", vars: &[] });
-    ohmseek::html::write(h, [&name, &name], csv, &ohmseek::layout::drawing_for(c, path)?, &src)
+    let zoom = shots.iter().map(|s| Ok((s.label(), trace::read_for_page(&s.path)?, s.show.clone()))).collect::<Result<Vec<_>, String>>()?;
+    ohmseek::html::write(h, [&name, &name], csv, &ohmseek::layout::drawing_for(c, path)?, &src, &zoom)
 }
 
 /// 从初值跑瞬态时，提示网表里没写全的初值
@@ -53,7 +58,7 @@ fn partial(e: String, out: &str) -> String {
 }
 
 /// C 控制代码闭环
-fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> Result<(), String> {
+fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str, devs: &[Dev]) -> Result<(), String> {
     if args.iter().any(|a| a == "--pss" || a == "--from") {
         return Err(tr!("--ctl 不能和 --pss、--from 一起用：控制代码要从 0 开始跑，用 --tend 给时长，用 --trace t0 t1 看其中一段", "--ctl cannot be combined with --pss or --from: control code runs from 0; set the length with --tend and use --trace t0 t1 to look at part of the run"));
     }
@@ -62,6 +67,9 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> R
     let keep = trace::Keep::from_args(args, c)?;
     if keep.is_some() && win.is_none() {
         return Err(tr!("--ctl 时 --keep 只管 --trace 记的波形，要和 --trace t0 t1 一起用；每次控制计算一行的 CSV 有哪些列由 C 代码决定", "with --ctl, --keep selects the columns of --trace, so give --trace t0 t1 too; the columns of the per-step CSV are set by the C code"));
+    }
+    if flag(args, "--zoom") && win.is_none() {
+        return Err(tr!("--ctl 时 --zoom 要和 --trace t0 t1 一起用：从这段逐次开关的波形里挑一次放大", "with --ctl, --zoom needs --trace t0 t1: it picks an event from that window"));
     }
     let hmax = arg(args, "--hmax").map(|s| parse_num(&s)).transpose()?.unwrap_or_else(|| c.period.map_or(1e-7, |p| p / 400.0));
     let out = arg(args, "--out").unwrap_or_else(|| "ohmseek_out.csv".into());
@@ -79,8 +87,9 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> R
     let rows = r.map_err(|e| partial(e, &out))?;
     saved?;
     let wall = t0.elapsed().as_secs_f64();
+    let shots = zoom(args, c, devs, &tp, &out)?;
     let save = |p: &str, s: &str| std::fs::write(p, s).map_err(|e| tr!("写 {p}：{e}", "cannot write {p}: {e}"));
-    let extra = format!("\"control\":{},\"wall_s\":{{\"sim\":{wall:.6}}}", trace::jstr(&ctl_name));
+    let extra = format!("\"control\":{},\"wall_s\":{{\"sim\":{wall:.6}}}{}", trace::jstr(&ctl_name), extra_json(devs, &shots));
     let meta = trace::meta_json(c, &sim, path, ctl.steps, &extra);
     save(&(out.trim_end_matches(".csv").to_string() + ".meta.json"), &meta)?;
     if let Some(n) = rows {
@@ -91,7 +100,7 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> R
         let csv = trace::read_for_page(if win.is_some() { &tp } else { &out })?;
         let vars = lib.var_units();
         let src = ohmseek::html::Source { name: &ctl_name, text: &ctl_text, control: true, samples: &samples, vars: &vars };
-        page(&h, c, path, net, &csv, Some(src))?;
+        page(&h, c, path, net, &csv, Some(src), &shots)?;
     }
     eprintln!("{meta}");
     for w in sim.warnings() {
@@ -100,16 +109,66 @@ fn run_ctl(args: &[String], c: &Circuit, path: &str, net: &str, file: &str) -> R
     Ok(())
 }
 
+fn flag(args: &[String], k: &str) -> bool {
+    args.iter().any(|a| a == k)
+}
+
+/// --zoom [管子]：放大最后一次开通、关断；没写这个参数返回空
+fn zoom(args: &[String], c: &Circuit, devs: &[Dev], csv: &str, out: &str) -> Result<Vec<Shot>, String> {
+    let Some(i) = args.iter().position(|a| a == "--zoom") else { return Ok(vec![]) };
+    let who = args.get(i + 1).filter(|a| !a.starts_with("--")).map(String::as_str);
+    let (shots, notes) = ohmseek::spice::zoom::run(c, devs, csv, out.trim_end_matches(".csv"), who)?;
+    for s in &shots {
+        eprintln!("{}", tr!("[ohmseek] 放大 {}", "[ohmseek] zoom: {}", s.text));
+    }
+    for n in notes {
+        eprintln!("{}", tr!("[ohmseek] 提示：{n}", "[ohmseek] note: {n}"));
+    }
+    Ok(shots)
+}
+
+/// meta 里厂家模型和放大的结果
+fn extra_json(devs: &[Dev], shots: &[Shot]) -> String {
+    let list = |k: &str, v: Vec<String>| if v.is_empty() { String::new() } else { format!(",\"{k}\":[{}]", v.join(",")) };
+    list("spice", devs.iter().map(Dev::json).collect()) + &list("zoom", shots.iter().map(|s| s.json.clone()).collect())
+}
+
+/// 说明厂家模型算出了什么、哪些用了默认值
+fn models(devs: &[Dev], zoom: bool) {
+    for (i, d) in devs.iter().enumerate() {
+        if devs[..i].iter().all(|x| x.summary() != d.summary()) {
+            eprintln!("[ohmseek] {}", d.summary());
+        }
+    }
+    for k in ["rg", "ld"].iter().filter(|_| zoom) {
+        let q: Vec<&str> = devs.iter().filter(|d| d.defaults.contains(k)).map(|d| d.name.as_str()).collect();
+        if !q.is_empty() {
+            let (q, v) = (q.join(" "), if *k == "rg" { "rg=10" } else { "ld=5n" });
+            eprintln!("{}", tr!("[ohmseek] 提示：{q} 没写 {k}=，按 {v} 算；开关损耗和它关系很大", "[ohmseek] note: no {k}= given for {q}, {v} is assumed; the switching loss depends strongly on it"));
+        }
+    }
+}
+
 /// 命令行主体（args 不含程序名）；Err = 退出码 2
 fn run(args: Vec<String>) -> Result<(), String> {
-    let path = args.first().ok_or_else(|| tr!("用法：ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"信号 信号\"] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]\n      ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1 [--keep \"信号 信号\"]] [--cc 编译器] [--out x.csv] [--html x.html]\n      ohmseek report   把问题发给开发者（先给您看内容，按回车才发）\n      ohmseek update   更新到最新版\nOhmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布", "usage: ohmseek <netlist> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"signal signal\"] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang en|zh]\n       ohmseek <netlist> --ctl control.c --tend T [--trace T0 T1 [--keep \"signal signal\"]] [--cc compiler] [--out x.csv] [--html x.html]\n       ohmseek report   send a problem to the developers (shows the content first)\n       ohmseek update   update to the latest version\nOhmseek is free software under AGPL-3.0-only; copyright holder: see README"))?;
+    let path = args.first().ok_or_else(|| tr!("用法：ohmseek <网表> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"信号 信号\"] [--zoom [管子]] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang zh|en]\n      ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1 [--keep \"信号 信号\"]] [--cc 编译器] [--out x.csv] [--html x.html]\n      ohmseek model    看厂家器件模型，算出 ron、vf、rd 和 Coss 表\n      ohmseek spice    直接跑一份 SPICE 网表（试验）\n      ohmseek report   把问题发给开发者（先给您看内容，按回车才发）\n      ohmseek update   更新到最新版\nOhmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布", "usage: ohmseek <netlist> [--pss] [--warm N] [--record K] [--tend T] [--from T0] [--hmax H] [--keep \"signal signal\"] [--zoom [Q1]] [--out x.csv] [--html x.html] [--tol 1e-9] [--maxit 30] [--lang en|zh]\n       ohmseek <netlist> --ctl control.c --tend T [--trace T0 T1 [--keep \"signal signal\"]] [--cc compiler] [--out x.csv] [--html x.html]\n       ohmseek model    list a vendor model file, or compute ron, vf, rd and the Coss table\n       ohmseek spice    run a SPICE netlist (experimental)\n       ohmseek report   send a problem to the developers (shows the content first)\n       ohmseek update   update to the latest version\nOhmseek is free software under AGPL-3.0-only; copyright holder: see README"))?;
+    match path.as_str() {
+        "model" => return cmd::model(&args[1..]),
+        "spice" => return cmd::spice(&args[1..]),
+        _ => {}
+    }
     let text = std::fs::read_to_string(path).map_err(|e| tr!("读 {path}：{e}", "cannot read {path}: {e}"))?;
+    if flag(&args, "--zoom") && flag(&args, "--keep") {
+        return Err(tr!("--zoom 要用到全部波形，不能和 --keep 一起用", "--zoom needs all the waveforms; do not combine it with --keep"));
+    }
+    let (net, devs) = device::resolve(&text, path)?;
+    models(&devs, flag(&args, "--zoom"));
     let num = |k: &str, d: f64| -> Result<f64, String> { arg(&args, k).map(|s| parse_num(&s)).transpose().map(|v| v.unwrap_or(d)) };
     let t_build = Instant::now();
-    let c = Circuit::parse(&text)?;
+    let c = Circuit::parse(&net)?;
     if args.iter().any(|a| a == "--ctl") {
         let f = arg(&args, "--ctl").ok_or_else(|| tr!("--ctl 后面要写控制代码文件", "--ctl needs a control file after it"))?;
-        return run_ctl(&args, &c, path, &text, &f);
+        return run_ctl(&args, &c, path, &text, &f, &devs);
     }
     if let Some(g) = c.gates.iter().find(|g| g.ext) {
         let g = &g.name;
@@ -171,14 +230,16 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let rows = sim.record_end();
     done.map_err(|e| partial(e, &out))?;
     let rows = rows?.unwrap_or(0);
+    let shots = if pss_fail.is_none() { zoom(&args, &c, &devs, &out, &out)? } else { vec![] };
     if let Some(h) = arg(&args, "--html") {
         let csv = trace::read_for_page(&out)?;
-        page(&h, &c, path, &text, &csv, None)?;
+        page(&h, &c, path, &text, &csv, None, &shots)?;
     }
     let extra = format!(
-        "\"pss\":{pss_info},\"wall_s\":{{\"build\":{:.6},\"sim\":{:.6}}}",
+        "\"pss\":{pss_info},\"wall_s\":{{\"build\":{:.6},\"sim\":{:.6}}}{}",
         (t0 - t_build).as_secs_f64(),
-        wall
+        wall,
+        extra_json(&devs, &shots)
     );
     let meta = trace::meta_json(&c, &sim, path, rows, &extra);
     let mpath = out.trim_end_matches(".csv").to_string() + ".meta.json";

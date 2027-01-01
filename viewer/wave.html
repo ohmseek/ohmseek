@@ -17,6 +17,7 @@ h1{font-size:15px;margin:0 8px 0 0}
 button,label.b{border:1px solid var(--line);background:var(--panel);color:inherit;border-radius:6px;padding:3px 10px;cursor:pointer;font:inherit}
 button[aria-pressed=true]{border-color:var(--sel);color:var(--sel)}
 button:disabled{opacity:.45;cursor:default}
+#zb{display:flex;gap:6px;align-items:center;padding:5px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}#zb[hidden]{display:none}#zb span{color:var(--mut);font-size:12px}
 #ro{font-variant-numeric:tabular-nums;color:var(--mut);margin-left:auto;white-space:pre}
 main{flex:1;display:flex;min-height:0}
 aside{width:200px;overflow:auto;border-right:1px solid var(--line);padding:8px;background:var(--panel)}
@@ -84,6 +85,7 @@ aside p{margin:0 4px 6px;color:var(--mut);font-size:12px}
   <button id="lang"></button>
   <span id="ro"></span>
 </header>
+<nav id="zb" hidden></nav>
 <div id="help" hidden><dl data-l="zh">
 <dt>单击波形</dt><dd>把时刻定在这里，电路图跟着变</dd>
 <dt>横着拖</dt><dd>框选一段时间放大</dd>
@@ -96,6 +98,7 @@ aside p{margin:0 4px 6px;color:var(--mut);font-size:12px}
 <dt>电路图</dt><dd>红色在导通，淡色已关断；点元件看电流，点导线看电压；滚轮缩放，拖空白处平移</dd>
 <dt>控制算法</dt><dd>看这次仿真用的控制代码和网表；行尾是所选时刻各变量的值；拖中间的竖条调宽窄</dd>
 <dt>C 变量</dt><dd>控制代码登记表里的变量，只在控制时刻更新，画成阶梯；点代码里带下划线的变量名加进或去掉波形，点波形名字跳到算出它的那行代码；单位不同的叠在一格时各用各的纵轴（颜色对应）</dd>
+<dt>单次开关</dt><dd>用 --zoom 算过时，顶上多一排按钮：整机波形，和每次开通、关断用厂家模型重算的细节</dd>
 <dt>搜索</dt><dd>左上角输入名字或单位筛选信号；点分组标题收起或展开</dd>
 <dt>← →</dt><dd>逐个数据点移动时刻；空格播放</dd>
 </dl><dl data-l="en">
@@ -110,6 +113,7 @@ aside p{margin:0 4px 6px;color:var(--mut);font-size:12px}
 <dt>Schematic</dt><dd>Red is conducting, faded is off; click a part for its current, a wire for its voltage; wheel zooms, drag empty space to pan</dd>
 <dt>Control</dt><dd>The control code and netlist used in this run, with variable values at the selected time; drag the divider to resize</dd>
 <dt>C variables</dt><dd>Variables from the table in the control code; they change only at control steps and are drawn as steps. Click an underlined name in the code to add or remove its waveform, click a waveform name to jump to the line that computes it. Signals with different units in one track each get their own axis (matching colour)</dd>
+<dt>Single events</dt><dd>After a run with --zoom there is a row of buttons at the top: the whole circuit, and each turn-on and turn-off recomputed in detail with the vendor model</dd>
 <dt>Search</dt><dd>Type a name or unit at the top left to filter signals; click a group title to fold it</dd>
 <dt>← →</dt><dd>Step through data points; Space plays</dd>
 </dl><p class="lic" data-l="zh">查看器：Ohmseek，Copyright (C) 2026 宁波锐克尔电子有限公司，按 AGPL-3.0-only 发布。本页里的网表、控制代码和仿真数据归各自作者所有，不在这条声明里。</p>
@@ -134,8 +138,8 @@ const $ = id => document.getElementById(id), cv = $("cv"), g = cv.getContext("2d
 let T = new Float64Array(0), S = [], tracks = [], view = [0, 1], cur = 0, AB = null, hist = [];
 // 界面文字：电路图数据里的提示和标题也是 [中文, 英文]
 const TXT = {
-  zh: { open: "打开 CSV", play: "播放", pause: "暂停", ab: "A/B 测量", back: "上一视图", reset: "显示全部", tog: "电路图", help: "操作说明", code: "控制算法", closed: "这次仿真用的控制算法（C 代码）原样显示，每次运行时现编现载。带下划线的变量名点一下就加进波形。", open_loop: "这个例子没有控制算法：门极按固定时序开环驱动，时序就是网表里标出来的 GATE 行。", net: "这次仿真用的网表。", when: "行尾数值取自 t = {} 的那次控制计算，保持到下一次；点波形换时刻。", list: "勾选，或拖到波形区", over: "总览", gnd: "地", drag: "把左边的信号拖到这里", empty: "打开一个 Ohmseek 输出的 CSV", other: "English", find: "搜索名字或单位", gc: "C 变量", gp: "探针", gv: "电压 v(…)", gi: "电流 i(…)", gs: "开关和门极", line: "第 {} 行", none: "没有匹配的信号" },
-  en: { open: "Open CSV", play: "Play", pause: "Pause", ab: "A/B cursors", back: "Previous view", reset: "Show all", tog: "Schematic", help: "Help", code: "Control", closed: "The control algorithm (C code) used in this run, shown unchanged; it is compiled and loaded at each run. Click an underlined variable name to add its waveform.", open_loop: "No control algorithm here: the gates run open loop on fixed timing, given by the highlighted GATE lines of the netlist.", net: "The netlist used in this run.", when: "Values at line ends are from the control step at t = {} and hold until the next one; click a waveform to change the time.", list: "Tick, or drag to the plot", over: "Overview", gnd: "GND", drag: "Drag a signal from the list to here", empty: "Open a CSV written by Ohmseek", other: "中文", find: "Search name or unit", gc: "C variables", gp: "Probes", gv: "Voltages v(…)", gi: "Currents i(…)", gs: "Switches and gates", line: "line {}", none: "No matching signal" },
+  zh: { whole: "整机", zhint: "右边各是一次开关，用厂家 SPICE 模型重算", zhint1: "这次开关用厂家 SPICE 模型重算，时间和整机波形是同一条轴", open: "打开 CSV", play: "播放", pause: "暂停", ab: "A/B 测量", back: "上一视图", reset: "显示全部", tog: "电路图", help: "操作说明", code: "控制算法", closed: "这次仿真用的控制算法（C 代码）原样显示，每次运行时现编现载。带下划线的变量名点一下就加进波形。", open_loop: "这个例子没有控制算法：门极按固定时序开环驱动，时序就是网表里标出来的 GATE 行。", net: "这次仿真用的网表。", when: "行尾数值取自 t = {} 的那次控制计算，保持到下一次；点波形换时刻。", list: "勾选，或拖到波形区", over: "总览", gnd: "地", drag: "把左边的信号拖到这里", empty: "打开一个 Ohmseek 输出的 CSV", other: "English", find: "搜索名字或单位", gc: "C 变量", gp: "探针", gv: "电压 v(…)", gi: "电流 i(…)", gs: "开关和门极", line: "第 {} 行", none: "没有匹配的信号" },
+  en: { whole: "Whole circuit", zhint: "each button on the right is one switching event recomputed with the vendor SPICE model", zhint1: "this event was recomputed with the vendor SPICE model; it shares its time axis with the whole circuit", open: "Open CSV", play: "Play", pause: "Pause", ab: "A/B cursors", back: "Previous view", reset: "Show all", tog: "Schematic", help: "Help", code: "Control", closed: "The control algorithm (C code) used in this run, shown unchanged; it is compiled and loaded at each run. Click an underlined variable name to add its waveform.", open_loop: "No control algorithm here: the gates run open loop on fixed timing, given by the highlighted GATE lines of the netlist.", net: "The netlist used in this run.", when: "Values at line ends are from the control step at t = {} and hold until the next one; click a waveform to change the time.", list: "Tick, or drag to the plot", over: "Overview", gnd: "GND", drag: "Drag a signal from the list to here", empty: "Open a CSV written by Ohmseek", other: "中文", find: "Search name or unit", gc: "C variables", gp: "Probes", gv: "Voltages v(…)", gi: "Currents i(…)", gs: "Switches and gates", line: "line {}", none: "No matching signal" },
 };
 let lang = (() => { try { const l = localStorage.getItem("ohmseek.lang"); if (TXT[l]) return l; } catch { /* 有的浏览器不让本地文件用存储 */ } return /^zh/i.test(navigator.language) ? "zh" : "en"; })();
 let titles = ["Ohmseek", "Ohmseek"], warns = [], run = false, SRC = [], tab = 0, CTL = null, MARK = [];
@@ -146,7 +150,7 @@ function words() {
   document.querySelectorAll("[data-l]").forEach(e => { e.hidden = e.dataset.l !== lang; });
   $("play").textContent = tx(run ? "pause" : "play"); $("lang").textContent = tx("other"); $("q").placeholder = tx("find");
   for (const s of S) if (s.row) s.row.title = s.c && s.line ? `${SRC.find(f => f.c).n} ${tx("line").replace("{}", s.line)}` : "";
-  const t = pickL(titles); $("title").textContent = t; document.title = t === "Ohmseek" ? t : t + " - Ohmseek";
+  zbar(); const t = pickL(titles); $("title").textContent = t; document.title = t === "Ohmseek" ? t : t + " - Ohmseek";
   $("warn").textContent = warns.map(pickL).join("\n");
   if (SRC.length) $("note").textContent = tx(SRC[tab].c ? "closed" : SRC.some(s => s.c) ? "net" : "open_loop");
 }
@@ -182,13 +186,13 @@ function varLines(text, names) {
   return r;
 }
 const groupOf = s => s.c ? "gc" : /^v\(/.test(s.name) ? "gv" : /^i\(/.test(s.name) ? "gi" : /^[sg]\(/.test(s.name) ? "gs" : "gp";
-function load(title, csv) {
+function load(title, csv, z) {
   const { cols, data } = parse(csv);
-  T = data[0]; S = []; tracks = []; hist = []; AB = null; $("back").disabled = true;
+  T = data[0]; S = []; tracks = []; hist = []; AB = null; $("ab").setAttribute("aria-pressed", false); $("back").disabled = true;
   const unit = unitsOf();
   cols.forEach((name, k) => { if (k && name !== "kind" && name !== "ev") S.push({ name, v: data[k], T, unit: unit(name) }); });
   // C 变量：每次控制计算一个值，保持到下一次（阶梯）。看开关细节时主波形表是逐次开关动作的，C 变量用自己的采样时刻，不重采样
-  const cs = SRC.find(s => s.c), smp = cs && (cs.s ? parse(cs.s) : { cols, data });
+  const cs = z ? null : SRC.find(s => s.c), smp = cs && (cs.s ? parse(cs.s) : { cols, data });
   CTL = smp ? { T: smp.data[0], v: new Map(smp.cols.map((n, k) => [n, smp.data[k]])) } : null;
   if (cs) {
     const vs = cs.v || [], ln = varLines(cs.t, vs.map(x => x[0]));
@@ -203,8 +207,10 @@ function load(title, csv) {
   S.forEach((s, i) => { s.color = COLORS[i % COLORS.length]; });
   const named = S.filter(s => !s.name.includes("("));
   tracks = (named.length ? named.slice(0, 6) : S.slice(0, 4)).map(s => ({ sigs: [s], y: null }));
-  titles = title; restoreTracks();
+  if (z) { const w = (z.show || []).map(col).filter(Boolean); if (w.length) tracks = w.map(s => ({ sigs: [s], y: null })); }
+  titles = title; key = z ? "zoom " + z.id : title[1]; restoreTracks();
   view = [T[0], T[T.length - 1]]; cur = T[0];
+  if (z) view = [Math.max(T[0], view[1] - 5.4e-7), view[1] - 1.5e-7]; // 放大表到门极动作后 0.5 µs 为止：先看动作前后这一段
   const L = $("list"); L.textContent = ""; $("q").value = "";
   for (const g of ["gc", "gp", "gv", "gi", "gs"]) {
     const mine = S.filter(s => groupOf(s) === g); if (!mine.length) continue;
@@ -230,7 +236,7 @@ $("q").addEventListener("input", () => {
   $("none").hidden = any;
 });
 // 选了哪些通道、怎么分格：按页面（标题 + 信号表）记在浏览器里
-function trackKey() { let h = 0; for (const c of titles[1] + "|" + S.map(s => s.name).join(",")) h = (h * 31 + c.charCodeAt(0)) | 0; return "ohmseek.tracks." + (h >>> 0).toString(36); }
+function trackKey() { let h = 0; for (const c of key + "|" + S.map(s => s.name).join(",")) h = (h * 31 + c.charCodeAt(0)) | 0; return "ohmseek.tracks." + (h >>> 0).toString(36); }
 function saveTracks() { try { localStorage.setItem(trackKey(), JSON.stringify(tracks.map(t => t.sigs.map(s => s.name)))); } catch { /* 记不住就算了 */ } }
 function restoreTracks() {
   try {
@@ -297,6 +303,20 @@ function draw() {
   const now = JSON.stringify(tracks.map(t => t.sigs.map(s => s.name))); if (now !== saved) { saved = now; saveTracks(); }
 }
 let saved = "";
+// 整机波形和每次开关的放大：各是一张表，切换时各自记住看到哪儿
+let key = "", zk = -1; const ZV = new Map();
+function zgo(k) {
+  ZV.set(zk, { view, cur, tr: tracks.map(t => ({ n: t.sigs.map(s => s.name), y: t.y })) }); zk = k;
+  const z = k < 0 ? null : EMBED.zoom[k];
+  if (z) load(z.title.map((t, i) => EMBED.title[i] + " · " + t), z.csv, { show: z.show, id: EMBED.title[1] + k }); else load(EMBED.title, EMBED.csv);
+  const o = ZV.get(k); if (o) { view = o.view; cur = o.cur; tracks = o.tr.map(t => ({ sigs: t.n.map(col).filter(Boolean), y: t.y })).filter(t => t.sigs.length); draw(); }
+}
+function zbar() {
+  const b = $("zb"), z = EMBED && EMBED.zoom || []; b.textContent = ""; if (b.hidden || !z.length) return;
+  const add = (t, k) => { const e = document.createElement("button"); e.textContent = t; e.setAttribute("aria-pressed", zk === k); e.onclick = () => { if (zk !== k) zgo(k); }; b.append(e); };
+  add(tx("whole"), -1); z.forEach((q, k) => add(pickL(q.title), k));
+  const h = document.createElement("span"); h.textContent = tx(zk < 0 ? "zhint" : "zhint1"); b.append(h);
+}
 // 从波形名字跳到代码：打开「控制算法」面板，滚到算出这个 C 变量的那行，闪一下
 function reveal(s) {
   const k = SRC.findIndex(f => f.c); if (!s.c || !s.line || k < 0) return;
@@ -482,7 +502,7 @@ function buildCircuit(d) {
   const svg = el("svg", { preserveAspectRatio: "xMidYMid meet" }, $("circ"));
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   const see = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
-  const pick = (node, name) => node.addEventListener("pointerdown", e => { const s = col(name); if (e.button !== 0 || !s) return; e.preventDefault(); e.stopPropagation(); grab(e, s, () => toggle(s)); });
+  const pick = (node, name) => node.addEventListener("pointerdown", e => { const s = typeof name === "string" ? col(name) : name(); if (e.button !== 0 || !s) return; e.preventDefault(); e.stopPropagation(); grab(e, s, () => toggle(s)); });
   for (const w of d.wires) {
     const path = "M" + w.p.map(p => p.join(",")).join("L"); w.p.forEach(p => see(...p));
     const e = el("path", { d: path, class: "w" }, svg), h = el("path", { d: path, class: "hit" }, svg);
@@ -533,7 +553,7 @@ function buildCircuit(d) {
     see(flat ? lx - val.length * .22 : lx, ly); see(lx + val.length * (flat ? .22 : .44), ly); // 数值长也不出边
     if (val) el("text", { x: lx, y: ly + .9, class: "val", "text-anchor": a }, g0).textContent = val;
     P.i = el("text", { x: lx, y: fm ? p.y + 2.6 : flat ? p.y + 1.7 : ly + 1.8, class: "cur", "text-anchor": a }, g0);
-    P.sig = p.k === "M" ? `i(${p.n}.ch)` : `i(${p.n})`; pick(g0, P.sig); PARTS.push(P);
+    P.sig = p.k === "M" ? `i(${p.n}.ch)` : `i(${p.n})`; P.cur = () => col(P.sig) || col(`i(${p.n})`); pick(g0, P.cur); PARTS.push(P);
   }
   for (const [n, x, y, dx, dy] of d.labels) {
     if (n === "0") { el("path", { class: "w", d: `M${x},${y}v.6M${x - .7},${y + .6}h1.4M${x - .42},${y + .9}h.84M${x - .16},${y + 1.2}h.32` }, svg); see(x, y + 1.6); }
@@ -563,11 +583,11 @@ function paint() {
   } else $("when").textContent = "";
   const at = n => { const s = col(n); return s ? value(s, cur) : null; }, mark = (e, v) => { e.classList.toggle("on", v === 1); e.classList.toggle("off", v === 0); };
   for (const P of PARTS) {
-    const n = P.p.n; let v = at(P.sig);
+    const n = P.p.n; const s = P.cur(); let v = s ? value(s, cur) : null;
     if (P.p.k === "M") { mark(P.ch, at(`s(${n}.ch)`)); mark(P.d, at(`s(${n}.d)`)); mark(P.ld, at(`s(${n}.ch)`) || at(`s(${n}.d)`) ? 1 : null); if (v !== null) v -= at(`i(${n}.d)`) || 0; }
     else if ("DST".includes(P.p.k)) mark(P.g0, at(`s(${n})`));
-    P.i.textContent = v === null ? "" : (Math.abs(v) < Math.max(5e-7, 1e-5 * peak(P.sig)) ? "0" : eng(v, 3)) + "A";
-    const s = col(P.sig); P.g0.classList.toggle("sel", !!s && shown(s));
+    P.i.textContent = v === null ? "" : (Math.abs(v) < Math.max(5e-7, 1e-5 * peak(s ? s.name : "")) ? "0" : eng(v, 3)) + "A";
+    P.g0.classList.toggle("sel", !!s && shown(s));
   }
   for (const n in NETS) { const s = col(`v(${n})`), v = n === "0" ? 0 : at(`v(${n})`); for (const w of NETS[n]) { w.t.textContent = n === "0" ? tx("gnd") : v === null ? n : `${n}: ${eng(v)}V`; w.e.classList.toggle("sel", !!s && shown(s)); } }
 }
@@ -636,12 +656,12 @@ addEventListener("keydown", e => {
   if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); let i = lower(cur); if (e.key === "ArrowLeft") i = Math.max(0, i - 1); else { while (i < T.length - 1 && T[i] <= cur) i++; } cur = T[i]; if (cur < view[0] || cur > view[1]) { const w = view[1] - view[0]; setView(cur - w / 2, cur + w / 2); } else draw(); }
 });
 // 另开的 CSV 和页面里带的电路图不一定是同一个电路：收起电路图，免得对不上
-const open = f => f && f.text().then(t => { PARTS.length = 0; for (const n in NETS) delete NETS[n]; $("circ").querySelector("svg")?.remove(); $("circ").hidden = $("split").hidden = $("tog").hidden = true; warns = []; sources([]); load([f.name, f.name], t); });
+const open = f => f && f.text().then(t => { PARTS.length = 0; for (const n in NETS) delete NETS[n]; $("circ").querySelector("svg")?.remove(); $("circ").hidden = $("split").hidden = $("tog").hidden = true; warns = []; $("zb").hidden = true; sources([]); load([f.name, f.name], t); });
 $("file").onchange = e => open(e.target.files[0]);
 addEventListener("dragover", e => e.preventDefault());
 addEventListener("drop", e => { e.preventDefault(); open(e.dataTransfer.files[0]); });
 addEventListener("resize", draw);
-if (EMBED) { if (EMBED.circuit) buildCircuit(EMBED.circuit); sources(EMBED.src || []); load(EMBED.title, EMBED.csv); } else { words(); draw(); }
+if (EMBED) { $("zb").hidden = !(EMBED.zoom || []).length; if (EMBED.circuit) buildCircuit(EMBED.circuit); sources(EMBED.src || []); load(EMBED.title, EMBED.csv); } else { words(); draw(); }
 </script>
 </body>
 </html>

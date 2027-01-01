@@ -22,6 +22,7 @@ Ohmseek starts from a different place:
 - **Fast**: line frequency and switching frequency in the same run stay cheap.
 - **Accurate**: the solution between two switching events is exact, so accuracy does not depend on a small time step. Diode commutation instants are solved on that exact solution.
 - **Ready for AI assistants**: plain-text netlists in, one command to run, CSV and a self-contained HTML page (schematic plus waveforms) out. The bundled [AGENTS.md](AGENTS.md) tells an assistant how to use it, so a one-sentence request is enough to start a simulation.
+- **Single switching events**: name a vendor SPICE model in the netlist, and `--zoom` recomputes a turn-on or turn-off in detail and gives its waveforms and energy.
 - **Loop analysis**: small-signal sweeps, loop gain and compensator design are included (`ohmseek_ac`).
 
 Command-line messages and the web page are in English or Chinese. Code comments and the detailed docs are currently in Chinese.
@@ -66,9 +67,10 @@ To build from source, install stable [Rust](https://www.rust-lang.org/) and run 
 | Closed-loop LLC | 400 V to 12 V, C code regulates by frequency: soft start, then a 10 A to 20 A load step at 12 ms | `ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --html llc_c.html` |
 | Totem-pole PFC | 230 Vac to 400 V / 1 kW, digital dual-loop control | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html` |
 | Totem-pole PFC, switching detail | Every switching event in a 100 µs window near the peak | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --trace 0.305 0.3051 --out pfc_sw.csv --html pfc_sw.html` |
+| Energy of one switching event | Hard-switched buck, 400 V to 200 V / 2 kW; each turn-on and turn-off recomputed with device models | `ohmseek examples/dcdc/buck_switching_loss.cir --pss --record 3 --zoom --out buck_switching_loss.csv --html buck_switching_loss.html` |
 | Loop analysis | Buck plant and loop gain | see [docs/ac.md](docs/ac.md) |
 
-Another 86 common circuits cover dc-dc converters, PFC, rectifiers, inverters and analog circuits. Three in five are closed-loop with C control code, and all are checked against hand formulas: see [examples/README.md](examples/README.md).
+Another 87 common circuits cover dc-dc converters, PFC, rectifiers, inverters and analog circuits. Three in five are closed-loop with C control code, and all are checked against hand formulas: see [examples/README.md](examples/README.md).
 
 ### Control code in C
 
@@ -110,7 +112,7 @@ The full netlist syntax and the CSV format are described in [AGENTS.md](AGENTS.m
 
 ## Current limits
 
-- Devices are ideal switches with resistance, forward voltage and a fixed Coss. There is no nonlinear Coss, reverse recovery or core saturation, and switching loss is not computed directly.
+- In the converter simulation, devices are ideal switches with resistance, forward voltage and Coss, without reverse recovery or core loss. Switching loss needs `--zoom` and a vendor model, and covers only the events that are recomputed.
 - The schematic is view-only; edit the netlist to change the circuit.
 - Interfaces may still change between versions.
 

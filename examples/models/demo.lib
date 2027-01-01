@@ -1,0 +1,25 @@
+* 演示用的器件模型，Ohmseek 自编（MIT，见 ../LICENSE-MIT），不对应任何真实型号。
+* Demonstration device models written for Ohmseek (MIT, see ../LICENSE-MIT). They do not represent any real part.
+*
+* DEMO650：650 V / 约 60 mΩ 的增强型开关管，脚序 漏 栅 源
+* DEMO650: 650 V, about 60 mohm enhancement-mode transistor; pins drain, gate, source
+
+.subckt DEMO650 d g s
+.param vth=3.2 kp=14 rdrift=35m
+* 过驱动电压，在门槛附近平滑 / overdrive, smooth around the threshold
+.func ov(u) {0.12*ln(1+exp((u-vth)/0.12))}
+Rg   g  g1  2
+Rd   d  d1  {rdrift}
+Gch  d1 s   VALUE={kp*ov(v(g1,s))*v(d1,s)/(1+abs(v(d1,s))/(0.7*ov(v(g1,s))+10m))}
+Cgs  g1 s   900p
+* 米勒电容：低压 400 pF，高压 4 pF / Miller capacitance: 400 pF at low, 4 pF at high voltage
+Cgd  d1 g1  Q={4p*v(d1,g1)+396p*(v(d1,g1)-9*ln(1+exp(v(d1,g1)/9)))}
+* 体二极管，带输出电容 / body diode with the output capacitance
+Dbd  s  d   DBODY
+.model DBODY D(is=2e-13 n=1.1 rs=18m cjo=1.1n vj=0.8 m=0.55 bv=720)
+.ends
+
+* DEMO100：100 V / 约 5 mΩ 的功率 MOSFET，脚序 漏 栅 源
+* DEMO100: 100 V, about 5 mohm power MOSFET; pins drain, gate, source
+.model DEMO100 VDMOS(Rg=1.2 Rd=2.5m Rs=0.8m Vto=2.9 Kp=120 mtriode=1.5 ksubthres=0.1 lambda=0.02
++ Cgdmax=1.2n Cgdmin=25p A=0.35 Cgs=3.2n Cjo=1.9n M=0.45 VJ=0.8 Is=3e-12 N=1.05 Rb=2m)

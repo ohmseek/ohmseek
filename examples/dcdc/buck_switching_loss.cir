@@ -1,0 +1,23 @@
+* 一次开关损耗多少：硬开关 Buck 400 V → 200 V / 2 kW，100 kHz，管子用 SPICE 模型（自编的演示模型）
+* How much energy one switching event costs: hard-switched buck, 400 V to 200 V / 2 kW, 100 kHz, transistors from a SPICE model (a demonstration model)
+*
+* 先按理想开关求稳态，再用 SPICE 模型重算 Q1、Q2 最后一次开通和关断 / steady state with ideal switches, then the last events again with the SPICE model:
+*   ohmseek examples/dcdc/buck_switching_loss.cir --pss --record 3 --zoom --out buck_switching_loss.csv --html buck_switching_loss.html
+* 换成厂家的模型：.lib 写它的文件名，model= 写里面的名字（用 ohmseek model 文件名 查）
+* To use a vendor model: put its file name after .lib and its name after model= (list the names with: ohmseek model FILE)
+
+.lib ../models/demo.lib
+V  Vin  vin 0 400
+GATE HS period=10u on=0.1u off=5u
+GATE LS period=10u on=5.1u off=0
+M  Q1   vin sw gate=HS model=DEMO650 von=12 rg=10 rgoff=4 ld=4n
+M  Q2   sw 0   gate=LS model=DEMO650 von=12 rg=10 rgoff=4 ld=4n
+L  L1   sw vo  200u
+C  Co   vo 0   20u
+R  RL   vo 0   20
+
+.probe iL  = i(L1)
+.probe Vsw = v(sw)
+.probe Vo  = v(vo)
+.ic v(vo)=200 i(L1)=7.5
+.period 10u

@@ -33,6 +33,8 @@ const CASES: &[(&str, &str, &str, &str, f64, f64, f64)] = &[
     ("rectifier/single_phase_bridge", "--tend 1 --from 0.96", "Vo", "avg", 205.2733133580032, 0.005, 0.0), // 2*sqrt(2)/pi*Vrms - 2*Vf
     ("rectifier/three_phase_bridge", "--tend 0.2 --from 0.16", "Idc", "avg", 26.70263022976063, 0.005, 0.0), // (3*sqrt(2)/pi*VLL - 2*Vf)/(R + 3*w*Ls/pi)
     ("inverter/h_bridge_square_wave", "--pss --record 2", "iL", "max", 9.118639335898042, 0.005, 0.0), // V/R*tanh(T/(4*tau))
+    ("dcdc/buck_switching_loss", "--pss --record 3 --zoom", "Vo", "avg", 196.0, 0.005, 0.0), // D*Vin
+    ("dcdc/buck_switching_loss", "--pss --record 3 --zoom", "iL", "pp", 4.998, 0.02, 0.0), // Vin*D*(1-D)*T/L
     ("dcdc/buck_voltage_mode", "--ctl examples/dcdc/buck_voltage_mode.c --tend 6m", "Vo", "avg", 5.0, 0.003, 0.005), // Vref
     ("dcdc/buck_voltage_mode", "--ctl examples/dcdc/buck_voltage_mode.c --tend 6m", "Vo", "max", 5.0, 0.02, 0.0), // Vref
     ("dcdc/flyback_closed", "--ctl examples/dcdc/flyback_closed.c --tend 20m", "Vo", "avg", 12.0, 0.005, 0.016), // Vref
@@ -245,7 +247,8 @@ fn check(root: &Path, d: &Path, ex: &str) -> Vec<String> {
     let cmd = format!("ohmseek examples/{ex}.cir {args} --out {base}.csv --html {base}.html");
     assert!(std::fs::read_to_string(&cir).unwrap().contains(&cmd), "{ex}: 网表开头的命令 / command in the netlist header");
     // 布局和网表对得上：每条提示都会进电路图 JSON 的 warn
-    let c = ohmseek::circuit::Circuit::parse(&std::fs::read_to_string(&cir).unwrap()).unwrap();
+    let (text, _) = ohmseek::spice::device::resolve(&std::fs::read_to_string(&cir).unwrap(), cir.to_str().unwrap()).unwrap();
+    let c = ohmseek::circuit::Circuit::parse(&text).unwrap();
     let j = ohmseek::layout::drawing(&c, Some(&std::fs::read_to_string(cir.with_extension("layout")).unwrap())).unwrap();
     assert!(j.contains("\"warn\":[]"), "{ex}: {}", &j[j.find("\"warn\"").unwrap_or(0)..]);
     let o = Command::new(env!("CARGO_BIN_EXE_ohmseek")).current_dir(root).args([format!("examples/{ex}.cir")]).args(words(args))

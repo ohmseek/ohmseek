@@ -211,8 +211,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
             Source { name: &name, text: &net, control: false, samples: "", vars: &[] },
         ];
         match rows {
-            Some(_) => ohmseek::html::write(&h, ["图腾柱 PFC（开关细节）", "Totem-pole PFC (switching detail)"], &ohmseek::trace::read_for_page(&tp)?, &circuit, &src)?,
-            None => ohmseek::html::write(&h, ["图腾柱 PFC", "Totem-pole PFC"], &csv, &circuit, &src)?,
+            Some(_) => ohmseek::html::write(&h, ["图腾柱 PFC（开关细节）", "Totem-pole PFC (switching detail)"], &ohmseek::trace::read_for_page(&tp)?, &circuit, &src, &[])?,
+            None => ohmseek::html::write(&h, ["图腾柱 PFC", "Totem-pole PFC"], &csv, &circuit, &src, &[])?,
         }
         println!("{}", tr!("网页：{h}", "page: {h}"));
     }

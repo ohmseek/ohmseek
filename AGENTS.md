@@ -30,6 +30,7 @@ ohmseek my.cir --tend 2m --from 1.5m --out my.csv --lang en
 | `--tol`, `--maxit` | Steady-state tolerance (1e-9) and iteration limit (30) |
 | `--tend T`, `--from T0` | Without `--pss`: transient from the initial values to T, recorded from T0 on |
 | `--keep "iL Vo g(HS)"` | Record only these columns, written as in the CSV header; the rest are neither computed nor stored. The results do not change. Use it for long runs and circuits with many elements, where the full CSV is large. With `--ctl` it applies to `--trace` |
+| `--zoom`, `--zoom Q1` | Recompute the last turn-on and turn-off of each transistor that has a `model=` (or of Q1 only) with its vendor SPICE model, see "Switching loss" below. Not together with `--keep` |
 | `--out`, `--html` | Output files (default `ohmseek_out.csv`, no page). `--html` is only for a user who wants to look at the waveforms |
 
 ### Netlist example: synchronous buck, 12 V to about 4.8 V
@@ -68,7 +69,9 @@ One element per line. The first word is the type and the second is the name, so 
 | `T name anode cathode gate=G vf=1.2 ron=5m` | Thyristor: turns on when its gate is on and it is forward biased, then ignores the gate and turns off when its current reaches zero |
 | `E name + - expr min=0 max=5` | Controlled voltage source: `v(+) - v(-)` equals the expression, written like a `.probe`; `min` and `max` optional. `i(name)` flows out of +. An op-amp is `E U1 out 0 1e5*v(p,n) min=0 max=5` |
 | `G name a b expr min=0 max=5` | Controlled current source: the current from `a` through the source to `b` equals the expression |
-| `M name drain source gate=G ron=10m vf=0.7 rd=5m coss=200p single=0` | MOSFET: channel, body diode (`vf`, `rd`) and fixed `coss`. `single=1` turns the body diode off while the gate is on |
+| `M name drain source gate=G ron=10m vf=0.7 rd=5m coss=200p single=0` | MOSFET: channel, body diode (`vf`, `rd`) and fixed `coss`. `single=1` turns the body diode off while the gate is on. For an output capacitance that depends on the voltage, write `cossv=0:3n,10:1.5n,30:150p,100:40p,400:28p` (volts:farads) instead of `coss` |
+| `M name drain source gate=G model=NAME von=12 voff=0 rg=10 rgoff=4 ld=4n` | The same MOSFET with `ron`, `vf`, `rd` and `cossv` computed from a vendor SPICE model; needs a `.lib` line. See "Switching loss" below |
+| `.lib file.lib` | SPICE model file, path relative to the netlist; may be repeated |
 | `K name n1:n2:n3 a1 b1 a2 b2 a3 b3` | Ideal transformer, two nodes per winding, dotted end first. Magnetizing inductance is infinite: add an `L` across a winding, and another in series for leakage |
 | `W name a refa b refb z0=50 td=1n ic=0` | Lossless transmission line between port 1 (`a`, `refa`) and port 2 (`b`, `refb`), with `z0` in ohms and `td` the one-way delay; `ic` (optional) is the voltage on the line at t = 0. `i(name.1)` and `i(name.2)` flow into the line at `a` and `b`. For a trace over a ground plane write `W T1 a 0 b 0 z0=50 td=1n`; put lines in series or branch them for a real route |
 | `GATE name period=5u on=0 off=2u` | Periodic gate, conducting from `on` to `off`; both within 0 and `period`; `on` > `off` wraps around |
@@ -81,7 +84,7 @@ One element per line. The first word is the type and the second is the name, so 
 - Ground is `0` or `gnd`. Suffixes: `f p n u m k meg g`, any case. `m` is milli and `meg` is 1e6. Do not write units: `10u`, not `10uH`.
 - No spaces around `=` in options (`ron=10m`). In `.probe` they are fine.
 - Comments start with `*` or `#`, or follow `;` on a line.
-- There is no `.subckt`, `.model`, `.param`, `.tran`, or coupled-inductor statement. Work out expressions yourself and write numbers.
+- There is no `.subckt`, `.model`, `.param`, `.tran`, or coupled-inductor statement in the netlist itself (a file named by `.lib` may contain them). Work out expressions yourself and write numbers.
 - Give both switches of a half bridge a dead time, and give each a body diode (`M`) so the inductor current always has a path. Do not put voltage sources in parallel.
 - Saturating core: put the saturating `L` across one winding of the `K` transformer as its magnetizing inductance. To follow a measured or data-sheet curve, pick points `(i_k, flux_k)` on it, with `i = H*le/N` and `flux = N*Ae*B`; the inductance after point k is `(flux_k+1 - flux_k)/(i_k+1 - i_k)`. Place points closer together around the knee; each one counts as two switches in the limit of 128. Flux density is `flux(name)/(N*Ae)`.
 - Op-amps: the output follows the inputs without delay. With feedback through resistors and capacitors to the inverting input this is fine. A circuit with positive feedback has no unique answer; add a pole, for example `E X1 x 0 1e5*v(p,n)`, `R R1 x y 1k`, `C C1 y 0 16u`, `E U1 out 0 v(y) min=0 max=5`. For PWM and digital control use C code (`--ctl`) instead.
@@ -95,6 +98,27 @@ CSV columns: `t_s`, `kind` (0 step, 1 just before an event, 2 just after it, 3 z
 - **Rows are not equally spaced**, and an event has two rows with the same time. Compute averages, RMS and power with a time-weighted (trapezoidal) integral, never with a plain mean of the rows.
 - With `--pss`, `t_s` does not start at 0.
 - `my.meta.json` is written next to `my.csv`. Check that `pss.converged` is `true`, and look at `stats.inductor_cuts`: above 0 means an inductor current had no path and was forced to zero, usually a mistake in the circuit.
+
+## Switching loss with a vendor SPICE model
+
+The whole converter still runs with ideal switches. `--zoom` then takes the voltages and currents just before a switching event, replaces the transistors with the vendor models and recomputes a few hundred nanoseconds. Models are not included: ask the user for the file, or for permission to download it from the manufacturer. `examples/models/demo.lib` holds invented parts for trying this out.
+
+```
+ohmseek model abc.lib --lang en
+ohmseek model abc.lib ABC650 von=12 --lang en
+ohmseek examples/dcdc/buck_switching_loss.cir --pss --record 3 --zoom --out sw.csv --lang en
+```
+
+The first command lists the models in a file, the second prints `ron`, `vf`, `rd` and the Coss table of one of them; compare these with the data sheet before using them.
+
+- In the netlist: `.lib abc.lib`, and on the `M` line `model=` and `von=` (gate voltage when on, required). Optional: `voff=0`, `rg=10` external gate resistance, `rgoff=` (default `rg`), `ld=5n` stray inductance in series with this drain, `temp=25`, `id=` current at which `ron` and `vf` are taken, `pins=dgs` when the pins cannot be recognized (`k` Kelvin source, `t` temperature, `n` not connected). `rg` and `ld` strongly affect the result: ask the user, or say what you assumed.
+- The record must contain the whole event: use `--record 3` with `--pss`; with `--ctl`, `--zoom` needs `--trace T0 T1`.
+- Each event gives `sw.zoom.Q1.on.csv` or `sw.zoom.Q1.off.csv` with `v(Q1.ds)`, `v(Q1.gs)`, `i(Q1)` and the node voltages. `sw.meta.json` has a `zoom` list with `energy_j` for every transistor involved, `v_peak`, `i_peak` and `dvdt`.
+- **Do not add the same transition twice.** In a half bridge, Q2 turning off and Q1 turning on are one transition, and each event already lists the energy of both transistors. Loss per period = all energies in the Q1 `on` event + all energies in the Q1 `off` event; multiply by the switching frequency. Conduction loss is not included.
+- Turn-off energy includes the charge stored in Coss, and a negative energy is Coss giving energy back. Only the sum over a period is loss.
+- Less accurate when the dead time is just too short to finish the commutation: the energy then depends strongly on the starting voltage. Run neighbouring operating points and report the trend.
+- Separate diodes (`D`) stay ideal and have no reverse recovery; write the freewheeling device as an `M` with a `model=` if that matters. Bipolar transistors, IGBTs, voltage-controlled switches and encrypted models are not supported.
+- `ohmseek spice file.cir --out x.csv` runs a plain SPICE netlist with `.tran` or `.dc` (experimental).
 
 ## Closed loop with control code in C
 
@@ -311,7 +335,7 @@ Low-priority background processes are fine: on CPUs with performance and efficie
 
 ## Limits to tell the user about
 
-- Switches are ideal apart from resistance, forward voltage and a fixed Coss. There is no nonlinear Coss, reverse recovery or core loss, and switching loss is not calculated. Saturation is available for inductors (`sat=`), without hysteresis. Conduction loss can be computed from the waveforms; do not present it as total efficiency.
+- In the converter simulation, switches are ideal apart from resistance, forward voltage and Coss; there is no reverse recovery or core loss. Switching loss is available only through `--zoom` with a vendor model, for the events it recomputes, and is as good as that model and the given `rg` and `ld`. Saturation is available for inductors (`sat=`), without hysteresis. Conduction loss can be computed from the waveforms; do not present it as total efficiency.
 - At most 128 switches in one netlist: an `M` counts as two (channel and body diode), a `D`, an `S` or a `T` as one. Large multilevel converters run slowly, because every new combination of switch states needs its own matrices; use fewer cells per arm if possible.
 - An open switch is a perfect open circuit. The one exception: when a switch state leaves part of the circuit connected to nothing, for example all four switches of a four-switch buck-boost off at zero current, every open switch gets 1 megohm in that state so the floating voltages are defined.
 - Transmission lines (`W`) are lossless and uncoupled: no conductor or dielectric loss, no crosstalk. Delays are rounded to the time resolution of 0.9 fs. The two references of a line are not connected to each other, so each side needs its own path to ground. `--pss` and the frequency sweeps do not support lines yet: run `--tend` long enough and record the last part with `--from`. Start near the final voltage with `ic=` on the lines and capacitors, otherwise the first nanoseconds are a power-up transient. Reflections in a route of many short pieces make small steps, so such a run is slower.

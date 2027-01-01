@@ -18,7 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROGRAMS = ["ohmseek", "ohmseek_ac", "totem_pfc"]
-DOCS = ["README.md", "README.en.md", "AGENTS.md", "LICENSE", "docs/ac.md", "docs/privacy.md", "examples"]
+DOCS = ["README.md", "README.en.md", "AGENTS.md", "LICENSE", "docs/ac.md", "docs/privacy.md", "docs/spice.md", "examples"]
 
 
 def package(out: Path, compiler: Path | None = None, release: Path = HERE / "target/release") -> Path:

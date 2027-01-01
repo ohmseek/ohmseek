@@ -22,4 +22,5 @@ pub mod nlcap;
 pub mod numfmt;
 pub mod pwm;
 pub mod sim;
+pub mod spice;
 pub mod trace;

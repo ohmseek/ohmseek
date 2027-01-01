@@ -22,6 +22,7 @@ Ohmseek 从一开始就换了个做法：
 - **快**：开关频率和工频放在一起仿也不慢。自带的图腾柱 PFC 双闭环例子（65 kHz，仿真 0.4 s）用时见下文。
 - **准**：两次开关动作之间用精确解，不靠缩小步长换精度；二极管换流时刻在精确解上求根。
 - **AI 直接能用**：网表是纯文本，运行是一条命令，结果是 CSV 和一个双击就能看的网页（电路图 + 波形）。随包的 [AGENTS.md](AGENTS.md) 是写给 AI 的说明，对它说一句话就能跑仿真。
+- **能看单次开关**：网表里引用厂家的 SPICE 模型，`--zoom` 把一次开通、关断放大重算，给出波形和能量，见 [docs/spice.md](docs/spice.md)。
 - **能测环路**：自带小信号扫频、环路增益和补偿器设计（`ohmseek_ac`）。
 
 ## 三分钟上手
@@ -73,9 +74,10 @@ cargo test --release
 | LLC 闭环 | 400 V → 12 V，C 代码调频稳压：软起动，12 ms 时负载从 10 A 跳到 20 A | `ohmseek examples/llc_closed.cir --ctl examples/llc_closed.c --tend 20m --out llc_c.csv --html llc_c.html` |
 | 图腾柱 PFC | 230 Vac → 400 V / 1 kW，数字双闭环 | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --out pfc.csv --html pfc.html` |
 | 图腾柱 PFC 的开关细节 | 同上，看峰值附近 100 µs 里每次开关动作 | `totem_pfc examples/totem_pfc.cir --ctl examples/totem_pfc.c --tend 0.4 --trace 0.305 0.3051 --out pfc_sw.csv --html pfc_sw.html` |
+| 单次开关损耗 | 400 V → 200 V / 2 kW 硬开关 Buck，用器件模型重算每次开通、关断 | `ohmseek examples/dcdc/buck_switching_loss.cir --pss --record 3 --zoom --out buck_switching_loss.csv --html buck_switching_loss.html` |
 | 环路扫频 | 同步 Buck 的开环传函和环路增益 | 见 [docs/ac.md](docs/ac.md) |
 
-另外还有 86 个常见电路，分直流变换、PFC、整流、逆变和模拟电路五类，六成是 C 代码闭环控制，都和手算公式核对过：见 [examples/README.md](examples/README.md)。
+另外还有 87 个常见电路，分直流变换、PFC、整流、逆变和模拟电路五类，六成是 C 代码闭环控制，都和手算公式核对过：见 [examples/README.md](examples/README.md)。
 
 ### 控制算法用 C 写
 
@@ -115,7 +117,7 @@ R  RL   vo 0   2.5
 .period 5u
 ```
 
-元件有 `V`（直流 / 交流源）、`R`、`C`、`L`（可带饱和曲线）、`D`（二极管）、`S`（开关）、`T`（晶闸管）、`M`（MOSFET：沟道 + 体二极管 + Coss）、`K`（理想多绕组变压器）、`E` / `G`（受控电压源 / 电流源，可限幅，能当运放）、`W`（无损传输线：特征阻抗加延时）、`GATE`（周期门极，或 `ext` 由控制器驱动）。数值后缀 `f p n u m k meg g`。完整语法见 [AGENTS.md](AGENTS.md)，写错会报行号和原因。
+元件有 `V`（直流 / 交流源）、`R`、`C`、`L`（可带饱和曲线）、`D`（二极管）、`S`（开关）、`T`（晶闸管）、`M`（MOSFET：沟道 + 体二极管 + Coss，Coss 可随电压变化；也可以引用厂家 SPICE 模型）、`K`（理想多绕组变压器）、`E` / `G`（受控电压源 / 电流源，可限幅，能当运放）、`W`（无损传输线：特征阻抗加延时）、`GATE`（周期门极，或 `ext` 由控制器驱动）。数值后缀 `f p n u m k meg g`。完整语法见 [AGENTS.md](AGENTS.md)，写错会报行号和原因。
 
 ## 电路图从哪来
 
@@ -134,6 +136,7 @@ ohmseek <网表> --ctl 控制.c --tend T [--trace T0 T1] [--cc 编译器] [--out
 - `--ctl`：由 C 控制代码发波，见上文「控制算法用 C 写」。CSV 每次控制计算一行；
 - `--trace T0 T1`：另记一段时间里每次开关动作的高分辨率波形（门极、电感电流等），网页上 C 变量对齐到真实的采样时刻；
 - `--keep "iL Vo"`：逐次开关动作的波形只记这几个信号（名字同 CSV 表头），别的不算也不存，长仿真和大电路的文件会小很多；仿真结果不变；
+- `--zoom [管子]`：用厂家 SPICE 模型重算最后一次开通和关断，给出波形和能量，见 [docs/spice.md](docs/spice.md)；`ohmseek model 文件` 列出模型、算出导通电阻和 Coss；
 - 波形边算边写进 CSV，不占内存；CSV 超过 500 MB 就不做网页；
 - 内存或硬盘快用完时，仿真会报错停下，已经算出的波形留在 CSV 里。想限制 Ohmseek 用多少内存，设环境变量 `OHMSEEK_MAX_MEM`（单位 MB）；
 - 除了 CSV，还会写一个 `.meta.json`，里面有事件数、用时和收敛情况。没收敛时退出码是 2，不会当成正常结果；
@@ -163,7 +166,7 @@ totem_pfc <网表> [--tend T] [--trace T0 T1] [--ctl 控制.c|builtin] [--cc 编
 
 ## 现在做不到的
 
-- 器件是理想开关加电阻、压降和固定的 Coss；没有非线性 Coss、反向恢复、磁芯饱和，也不直接算开关损耗；
+- 整机仿真里器件是理想开关加电阻、压降和 Coss，没有反向恢复和磁芯损耗；开关损耗要用 `--zoom` 加厂家模型，只算放大的那几次开关；
 - 不能在图上编辑电路，改电路要改网表；自动排的图不好看，要好看得写 `.layout`；
 - 接口还会变，升级前请看版本说明。
 

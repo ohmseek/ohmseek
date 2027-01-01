@@ -23,8 +23,11 @@ pub fn file_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map_or(path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+/// 放大的一次开关：（[中文名, 英文名]，CSV，一开始显示的列）
+pub type Zoom = ([String; 2], String, Vec<String>);
+
 /// 生成网页正文。`csv` 第一列必须是时间（秒）；`circuit` 是 [`crate::layout::drawing`] 的 JSON，`title` = [中文, 英文]。
-pub fn render(title: [&str; 2], csv: &str, circuit: &str, sources: &[Source]) -> String {
+pub fn render(title: [&str; 2], csv: &str, circuit: &str, sources: &[Source], zoom: &[Zoom]) -> String {
     let mut js = String::with_capacity(csv.len() + csv.len() / 16);
     esc(&mut js, csv);
     let q = |s: &str| {
@@ -40,7 +43,14 @@ pub fn render(title: [&str; 2], csv: &str, circuit: &str, sources: &[Source]) ->
             format!("{{n:\"{}\",c:{},t:\"{}\",s:\"{}\",v:[{}]}}", q(s.name), s.control, q(s.text), q(s.samples), v.join(","))
         })
         .collect();
-    PAGE.replacen(SLOT, &format!("{{title:[\"{}\",\"{}\"],csv:\"{js}\",circuit:{},src:[{}]}}", t[0], t[1], circuit.replace('<', "\\u003c"), src.join(",")), 1)
+    let zm: Vec<String> = zoom
+        .iter()
+        .map(|(n, csv, show)| {
+            let s: Vec<String> = show.iter().map(|s| format!("\"{}\"", q(s))).collect();
+            format!("{{title:[\"{}\",\"{}\"],csv:\"{}\",show:[{}]}}", q(&n[0]), q(&n[1]), q(csv), s.join(","))
+        })
+        .collect();
+    PAGE.replacen(SLOT, &format!("{{title:[\"{}\",\"{}\"],csv:\"{js}\",circuit:{},src:[{}],zoom:[{}]}}", t[0], t[1], circuit.replace('<', "\\u003c"), src.join(","), zm.join(",")), 1)
 }
 
 /// JS 字符串转义；`<` 也转掉，内容里出现 `</script>` 不会截断页面
@@ -59,8 +69,8 @@ fn esc(o: &mut String, s: &str) {
     }
 }
 
-pub fn write(path: &str, title: [&str; 2], csv: &str, circuit: &str, sources: &[Source]) -> Result<(), String> {
-    std::fs::write(path, render(title, csv, circuit, sources)).map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))
+pub fn write(path: &str, title: [&str; 2], csv: &str, circuit: &str, sources: &[Source], zoom: &[Zoom]) -> Result<(), String> {
+    std::fs::write(path, render(title, csv, circuit, sources, zoom)).map_err(|e| tr!("写 {path}：{e}", "cannot write {path}: {e}"))
 }
 
 #[cfg(test)]
@@ -68,9 +78,10 @@ mod tests {
     #[test]
     fn data_is_embedded_and_escaped() {
         assert_eq!(super::PAGE.matches(super::SLOT).count(), 1, "模板里数据占位必须正好一处");
-        let h = super::render(["a\"</script>", "b"], "t_s,x\n0,1\n", "null", &[super::Source { name: "a.rs", text: "if x < 1 {}\n</script>", control: true, samples: "t_s,y\n", vars: &[("y".into(), "A".into())] }]);
+        let h = super::render(["a\"</script>", "b"], "t_s,x\n0,1\n", "null", &[super::Source { name: "a.rs", text: "if x < 1 {}\n</script>", control: true, samples: "t_s,y\n", vars: &[("y".into(), "A".into())] }], &[(["一".into(), "1".into()], "t_s,z\n".into(), vec!["z".into()])]);
         assert!(h.contains(",\"b\"],csv:\"t_s,x\\n0,1\\n\"") && h.contains("a\\\"\\u003c/script>"));
         assert!(h.contains("src:[{n:\"a.rs\",c:true,t:\"if x \\u003c 1 {}\\n\\u003c/script>\",s:\"t_s,y\\n\",v:[[\"y\",\"A\"]]}]"));
+        assert!(h.contains("zoom:[{title:[\"一\",\"1\"],csv:\"t_s,z\\n\",show:[\"z\"]}]"));
         assert!(!h.contains(super::SLOT));
     }
 }

@@ -52,7 +52,8 @@ pub fn parse(text: &str, dir: &Path, sets: &[String]) -> Result<Cfg, String> {
         match k.as_str() {
             "netlist" => {
                 let p = dir.join(one()?);
-                cfg.netlist = std::fs::read_to_string(&p).map_err(|e| err(&tr!("读 {}：{e}", "cannot read {}: {e}", p.display())))?;
+                let t = std::fs::read_to_string(&p).map_err(|e| err(&tr!("读 {}：{e}", "cannot read {}: {e}", p.display())))?;
+                cfg.netlist = crate::spice::device::resolve(&t, &p.to_string_lossy())?.0;
                 have_net = true;
             }
             "period" => cfg.period = Some(num(one()?)?),

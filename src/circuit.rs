@@ -782,7 +782,10 @@ impl Circuit {
                 let text = match kw.as_str() {
                     "R" | "L" | "C" => tok[4].to_string(),
                     "V" => match (key("amp"), key("f")) {
-                        (Some(a), Some(f)) => format!("~{a}V {f}Hz"),
+                        (Some(a), Some(f)) => {
+                            let off = if num(tok[4])? == 0.0 { String::new() } else { format!(" {}{}V", if tok[4].starts_with(['-', '+']) { "" } else { "+" }, tok[4]) };
+                            format!("~{a}V {f}Hz{off}")
+                        }
                         _ => format!("{}V", tok[4]),
                     },
                     "S" | "T" | "M" => key("gate").unwrap_or("").to_string(),
@@ -1872,6 +1875,15 @@ mod tests {
     fn probe_lookup() {
         let c = Circuit::parse("V V1 a 0 10\nR R1 a 0 1k\n").unwrap();
         assert!(c.probe_index("v(a)").is_some() && c.probe_index("nope").is_none());
+    }
+
+    /// 图上的正弦源标注：有直流偏置才写偏置
+    #[test]
+    fn sine_source_label() {
+        let t = |v: &str| Circuit::parse(&format!("V V1 a 0 {v} amp=5 f=50
+R R1 a 0 1k
+")).unwrap().parts[0].text.clone();
+        assert_eq!([t("0"), t("12"), t("-2.5")], ["~5V 50Hz", "~5V 50Hz +12V", "~5V 50Hz -2.5V"]);
     }
 
     #[test]

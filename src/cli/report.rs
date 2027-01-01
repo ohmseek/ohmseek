@@ -121,6 +121,10 @@ fn input_files(argv: &[String]) -> Vec<PathBuf> {
             }
         }
     };
+    // 厂家的器件模型有版权，不收
+    if argv.first().is_some_and(|a| a == "model") {
+        return v;
+    }
     for a in argv {
         let p = Path::new(a);
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
