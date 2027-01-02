@@ -106,7 +106,7 @@ The full netlist syntax and the CSV format are described in [AGENTS.md](AGENTS.m
 ```
 
 - `report` first shows what would be sent, and sends it only after you press Enter. The netlist and C code are not attached unless you say so. Leave an email address if you want to hear back. If a result looks wrong but there was no error, use `.\ohmseek report --say "what is wrong" --attach my.cir`. With `--text` it prints a text for you to send yourself, without using the network.
-- `update` downloads only the programs and examples, about 2 MB, not the compiler. Examples you changed and your own netlists are left alone. The old files are kept, and `.\ohmseek update --rollback` restores them.
+- `update` downloads only the programs and examples, about 3 MB, not the compiler. Examples you changed and your own netlists are left alone. The old files are kept, and `.\ohmseek update --rollback` restores them.
 - The Windows package looks for a new version once a day. It only tells you about it, and does not send your circuits or code. Turn it off with `.\ohmseek update --off`. Versions up to 0.4.3 do not have this feature, so download the new version by hand once.
 - [docs/privacy.md](docs/privacy.md) lists what is sent and what is not.
 

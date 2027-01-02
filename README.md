@@ -159,7 +159,7 @@ totem_pfc <网表> [--tend T] [--trace T0 T1] [--ctl 控制.c|builtin] [--cc 编
 ```
 
 - `report` 先列出要发的内容，您按回车才发。网表和 C 代码默认不附；想知道修好没有，可以留个微信或邮箱。结果不对但没报错，用 `.\ohmseek report --say "哪里不对" --attach 网表.cir`。不想联网就加 `--text`，生成一段文字自己粘到微信群；
-- `update` 只下约 2 MB 的程序和例子，不重下编译器。您改过的例子和自己的网表都不动；旧文件留一份，`.\ohmseek update --rollback` 退回；
+- `update` 只下约 3 MB 的程序和例子，不重下编译器。您改过的例子和自己的网表都不动；旧文件留一份，`.\ohmseek update --rollback` 退回；
 - Windows 发行包每天联网查一次有没有新版本，只提示，不自动更新，不发送您的电路和代码。用 `.\ohmseek update --off` 关掉。0.4.3 和更早的版本没有这个功能，要手动下载一次新版；
 - 联网时发什么、不发什么，见 [docs/privacy.md](docs/privacy.md)。
 

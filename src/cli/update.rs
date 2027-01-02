@@ -247,7 +247,7 @@ pub fn command(a: &[String]) -> Result<(), String> {
     let name = format!("ohmseek-{v}-windows-x64-lite.zip");
     let want = r.body.lines().find_map(|l| l.trim().strip_suffix(name.as_str()).map(|h| h.trim().to_ascii_lowercase())).filter(|h| h.len() == 64);
     let want = want.ok_or_else(|| tr!("{v} 的发行说明里没有 {name} 的校验值，没有更新", "the {v} release notes have no checksum for {name}; nothing was changed"))?;
-    eprintln!("{}", tr!("正在下载 {v}（约 2 MB）……", "Downloading {v} (about 2 MB)..."));
+    eprintln!("{}", tr!("正在下载 {v}（约 3 MB）……", "Downloading {v} (about 3 MB)..."));
     let mut why = String::new();
     let got = sites().iter().any(|(_, base)| {
         let r = net::download(&format!("{base}/v{v}/{name}"), &stage.dir, "new.zip").and_then(|_| {
